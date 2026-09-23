@@ -1,9 +1,18 @@
-﻿class KeyCaptureDialog(tk.Toplevel):
+﻿import tkinter as tk
+
+from utils.utils import apply_mimic_window_style, MIMIC_COLORS
+
+
+def font_tuple(size, weight=None, monospace=False):
+    family = "Consolas" if monospace else "Microsoft JhengHei"
+    return (family, size, weight) if weight else (family, size)
+
+
+class KeyCaptureDialog(tk.Toplevel):
     def __init__(self, parent, callback):
         super().__init__(parent)
         try:
-            from utils.utils import set_window_icon
-            set_window_icon(self)
+            apply_mimic_window_style(self, parent)
         except:
             pass
 
@@ -20,9 +29,7 @@
         self.grab_set()
         
         self.update_idletasks()
-        bg_color = self.cget("bg")
-        if not bg_color or bg_color == "SystemButtonFace":
-            bg_color = "#2d2d30"
+        bg_color = "#222222"
         self.configure(bg=bg_color)
         
         self.protocol("WM_DELETE_WINDOW", self._on_close)

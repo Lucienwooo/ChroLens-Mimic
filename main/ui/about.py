@@ -4,16 +4,21 @@ import tkinter as tk
 import os
 
 try:
-    from utils.utils import get_icon_path, set_window_icon
+    from utils.utils import apply_mimic_window_style, get_icon_path, set_window_icon, MIMIC_COLORS
 except ImportError:
     # fallback（極端情況：utils.py 遺失）
     def get_icon_path(): return "umi_奶茶色.ico"
     def set_window_icon(w):
         try: w.iconbitmap(get_icon_path())
         except: pass
+    MIMIC_COLORS = {"background": "#222222", "panel": "#2b2b2b", "foreground": "#f5f5f5"}
+    def apply_mimic_window_style(w, parent=None):
+        try: w.configure(bg=MIMIC_COLORS["background"])
+        except: pass
 
 def show_about(parent):
     about_win = tb.Toplevel(parent)
+    apply_mimic_window_style(about_win, parent)
     try:
         from utils.utils import make_window_remember_position
         make_window_remember_position(about_win, 'toplevel_about_15')
@@ -35,21 +40,21 @@ def show_about(parent):
 
     # 文字使用簡單設定（視主程式字型設定而定）
     import webbrowser
-    baha_link = tk.Label(frm, text="請點擊此處開啟簡易教學網頁(巴哈)", font=("Microsoft JhengHei", 11, "underline"), fg="#1E90FF", cursor="hand2")
+    baha_link = tk.Label(frm, text="請點擊此處開啟簡易教學網頁(巴哈)", font=("Microsoft JhengHei", 11, "underline"), bg=MIMIC_COLORS["background"], fg="#1E90FF", cursor="hand2")
     baha_link.pack(anchor="w", pady=(0, 6))
     baha_link.bind("<Button-1>", lambda e: webbrowser.open_new("https://home.gamer.com.tw/artwork.php?sn=6329425"))
-    link = tk.Label(frm, text="任何問題歡迎加入DC伺服器詢問(點我)", font=("Microsoft JhengHei", 10, "underline"), fg="#5865F2", cursor="hand2")
+    link = tk.Label(frm, text="任何問題歡迎加入DC伺服器詢問(點我)", font=("Microsoft JhengHei", 10, "underline"), bg=MIMIC_COLORS["background"], fg="#5865F2", cursor="hand2")
     link.pack(anchor="w")
     link.bind("<Button-1>", lambda e: os.startfile("https://discord.gg/72Kbs4WPPn"))
 
-    shopee_label = tb.Label(frm, text="歡迎從下方蝦皮分潤來購買商品，就能免費贊助到我了", font=("Microsoft JhengHei", 10), wraplength=410, justify="left")
+    shopee_label = tb.Label(frm, text="歡迎從下方蝦皮分潤來購買商品，就能免費贊助到我了", wraplength=410, justify="left")
     shopee_label.pack(anchor="w", pady=(8, 2))
-    shopee_link = tk.Label(frm, text="點我前往蝦皮分潤連結", font=("Microsoft JhengHei", 10, "underline"), fg="#EE4D2D", cursor="hand2")
+    shopee_link = tk.Label(frm, text="點我前往蝦皮分潤連結", font=("Microsoft JhengHei", 10, "underline"), bg=MIMIC_COLORS["background"], fg="#EE4D2D", cursor="hand2")
     shopee_link.pack(anchor="w", pady=(0, 6))
     shopee_link.bind("<Button-1>", lambda e: os.startfile("https://s.shopee.tw/3qLtXtL3XE"))
 
-    tb.Label(frm, text="By Lucienwooo", font=("Microsoft JhengHei", 11)).pack(anchor="w", pady=(6, 0))
-    tb.Label(frm, text="若不嫌棄請我喝飲料\n贊助QRcode(可使用line pay)", font=("Microsoft JhengHei", 11)).pack(anchor="w", pady=(6, 0))
+    tb.Label(frm, text="By Lucienwooo").pack(anchor="w", pady=(6, 0))
+    tb.Label(frm, text="若不嫌棄請我喝飲料\n贊助QRcode(可使用line pay)").pack(anchor="w", pady=(6, 0))
 
     # 新增贊助 QR Code
     qr_frame = tb.Frame(frm)

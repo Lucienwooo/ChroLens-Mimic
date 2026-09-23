@@ -41,7 +41,7 @@ try:
         LINE_SEED_FONT_LOADED = False
 except:
     LINE_SEED_FONT_LOADED = False
-from utils.utils import set_window_icon
+from utils.utils import apply_mimic_window_style, set_window_icon, MIMIC_COLORS
 
 
 #  字體系統（獨立定義，避免迴圈匯入）
@@ -710,6 +710,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             self.minsize(1405, 1095)  # 寬度+50，高度+100
         
         self.protocol("WM_DELETE_WINDOW", self.on_close_editor)
+        apply_mimic_window_style(self, parent)
         
         # 設定最小視窗尺寸，確保按鈕群不被遮住
         self.minsize(1405, 995)
@@ -744,6 +745,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         self._pic_counter = self._get_next_pic_number()
         
         self._create_ui()
+        self._apply_mimic_theme()
         
         # 重新整理腳本列表
         self._refresh_script_list()
@@ -765,6 +767,31 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             except Exception as e:
                 pass
         self.destroy()
+
+    def _apply_mimic_theme(self):
+        """將舊版 tk 元件的淺色預設值統一為主程式 darkly 外觀。"""
+        light_backgrounds = {"#f0f0f0", "#f5f5f5", "#ffffff", "white", "SystemButtonFace"}
+
+        def apply(widget):
+            try:
+                widget_class = widget.winfo_class()
+                current_bg = str(widget.cget("bg")).lower()
+                if widget_class in {"Frame", "Labelframe"} and current_bg in light_backgrounds:
+                    widget.configure(bg=MIMIC_COLORS["panel"])
+                elif widget_class == "Label" and current_bg in light_backgrounds:
+                    widget.configure(bg=MIMIC_COLORS["panel"], fg=MIMIC_COLORS["foreground"])
+                elif widget_class in {"Entry", "Listbox"} and current_bg in light_backgrounds:
+                    widget.configure(
+                        bg=MIMIC_COLORS["input"],
+                        fg=MIMIC_COLORS["foreground"],
+                        insertbackground=MIMIC_COLORS["foreground"],
+                    )
+            except (tk.TclError, TypeError):
+                pass
+            for child in widget.winfo_children():
+                apply(child)
+
+        apply(self)
 
     def _get_images_dir(self):
         """獲取圖片儲存目錄"""
@@ -828,20 +855,34 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         self.editor_style = ttk.Style(self)
         # 不使用 theme_use，直接配置樣式以避免影響主程式
         self.editor_style.configure('Editor.TCombobox',
-                       fieldbackground='#ffffff',
-                       background='#f0f0f0',
-                       foreground='#333333',
+                   fieldbackground=MIMIC_COLORS['input'],
+                   background=MIMIC_COLORS['primary'],
+                   foreground=MIMIC_COLORS['foreground'],
                        borderwidth=1,
                        relief='flat',
                        arrowsize=15,
                        padding=5)
         self.editor_style.map('Editor.TCombobox',
-                       fieldbackground=[('readonly', '#ffffff')],
-                       selectbackground=[('readonly', '#0078d7')],
-                       selectforeground=[('readonly', '#ffffff')])
+                       fieldbackground=[('readonly', MIMIC_COLORS['input'])],
+                       selectbackground=[('readonly', MIMIC_COLORS['primary'])],
+                       selectforeground=[('readonly', MIMIC_COLORS['foreground'])])
+        self.editor_style.configure(
+            "Mimic.Vertical.TScrollbar",
+            background=MIMIC_COLORS["input"],
+            troughcolor=MIMIC_COLORS["background"],
+            arrowcolor=MIMIC_COLORS["foreground"],
+            bordercolor=MIMIC_COLORS["background"],
+        )
+        self.editor_style.configure(
+            "Mimic.Horizontal.TScrollbar",
+            background=MIMIC_COLORS["input"],
+            troughcolor=MIMIC_COLORS["background"],
+            arrowcolor=MIMIC_COLORS["foreground"],
+            bordercolor=MIMIC_COLORS["background"],
+        )
         
         # 頂部工具列
-        toolbar = tk.Frame(self, bg="#f0f0f0", height=50)
+        toolbar = tk.Frame(self, bg=MIMIC_COLORS["background"], height=50)
         toolbar.pack(fill="x", padx=5, pady=5)
         
         # 腳本選單區域（不顯示"腳本:"文字）
@@ -862,9 +903,9 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         
         # 操作按鈕（移除圖片辨識，移到底部指令區）
         buttons = [
-            ("重新載入", self._load_script, "#2196F3"),
-            ("儲存", self._save_script, "#4CAF50"),
-            ("查看圖庫", self._open_image_gallery, "#9C27B0")
+            ("重新載入", self._load_script, MIMIC_COLORS["primary"]),
+            ("儲存", self._save_script, MIMIC_COLORS["success"]),
+            ("查看圖庫", self._open_image_gallery, MIMIC_COLORS["info"])
         ]
         for text, cmd, color in buttons:
             tk.Button(toolbar, text=text, command=cmd, bg=color, fg="white", font=font_tuple(9), padx=15, pady=5).pack(side="left", padx=5)
@@ -874,7 +915,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             toolbar, 
             text="指令說明", 
             command=self._show_command_reference, 
-            bg="#FF9800", 
+            bg=MIMIC_COLORS["warning"],
             fg="white", 
             font=font_tuple(9), 
             padx=15, 
@@ -882,7 +923,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         ).pack(side="right", padx=5)
         
         # 主編輯區 - 使用 2x2 Grid 佈局
-        main_frame = tk.Frame(self)
+        main_frame = tk.Frame(self, bg=MIMIC_COLORS["background"])
         main_frame.pack(fill="both", expand=True, padx=10, pady=5)
         
         main_frame.columnconfigure(0, weight=0, minsize=450) # 左側固定寬度
@@ -891,12 +932,12 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         main_frame.rowconfigure(1, weight=0, minsize=380)    # 下方固定高度
         
         # ==================== 左上: 快速指令按鈕區 ====================
-        left_frame = tk.Frame(main_frame, relief="groove", bd=2)
+        left_frame = tk.Frame(main_frame, bg=MIMIC_COLORS["panel"], relief="groove", bd=2)
         left_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 5), pady=(0, 5))
         self._create_command_buttons_in_frame(left_frame)
         
         # ==================== 左下: 自訂模組管理 ====================
-        left_bottom_frame = tk.Frame(main_frame, bg="#f5f5f5", relief="groove", bd=2)
+        left_bottom_frame = tk.Frame(main_frame, bg=MIMIC_COLORS["panel"], relief="groove", bd=2)
         left_bottom_frame.grid(row=1, column=0, sticky="nsew", padx=(0, 5), pady=(5, 0))
         left_bottom_frame.pack_propagate(False)
         
@@ -904,18 +945,19 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             left_bottom_frame,
             text="自訂模組",
             font=font_tuple(10),
-            bg="#f5f5f5"
+            bg=MIMIC_COLORS["panel"],
+            fg=MIMIC_COLORS["foreground"]
         ).pack(anchor="w", padx=10, pady=5)
         
         # 按鈕列
-        module_btn_frame = tk.Frame(left_bottom_frame, bg="#f5f5f5")
+        module_btn_frame = tk.Frame(left_bottom_frame, bg=MIMIC_COLORS["panel"])
         module_btn_frame.pack(fill="x", padx=10, pady=5)
         
         tk.Button(
             module_btn_frame,
             text="儲存新模組",
             command=self._save_new_module_inline,
-            bg="#4CAF50",
+            bg=MIMIC_COLORS["success"],
             fg="white",
             font=font_tuple(9),
             padx=10,
@@ -926,7 +968,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             module_btn_frame,
             text="插入模組",
             command=self._insert_module_inline,
-            bg="#2196F3",
+            bg=MIMIC_COLORS["primary"],
             fg="white",
             font=font_tuple(9),
             padx=10,
@@ -937,7 +979,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             module_btn_frame,
             text="刪除",
             command=self._delete_module_inline,
-            bg="#F44336",
+            bg=MIMIC_COLORS["danger"],
             fg="white",
             font=font_tuple(9),
             padx=10,
@@ -945,27 +987,41 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         ).pack(side="left", padx=2)
         
         # 模組列表
-        module_list_frame = tk.Frame(left_bottom_frame, bg="#f5f5f5")
+        module_list_frame = tk.Frame(left_bottom_frame, bg=MIMIC_COLORS["panel"])
         module_list_frame.pack(fill="both", expand=True, padx=10, pady=(0, 10))
         
         tk.Label(
             module_list_frame,
             text="已儲存的模組 (雙擊插入):",
             font=font_tuple(9),
-            bg="#f5f5f5"
+            bg=MIMIC_COLORS["panel"],
+            fg=MIMIC_COLORS["foreground"]
         ).pack(anchor="w", pady=(0, 5))
         
         list_container = tk.Frame(module_list_frame)
         list_container.pack(fill="both", expand=True)
         
-        list_scrollbar = tk.Scrollbar(list_container, bg="#2d2d30", troughcolor="#1e1e1e", width=12)
+        list_scrollbar = tk.Scrollbar(
+            list_container,
+            bg=MIMIC_COLORS["input"],
+            troughcolor=MIMIC_COLORS["background"],
+            activebackground=MIMIC_COLORS["primary"],
+            highlightthickness=0,
+            width=12,
+        )
         list_scrollbar.pack(side="right", fill="y")
         
         self.module_listbox = tk.Listbox(
             list_container,
             font=font_tuple(10),
             yscrollcommand=list_scrollbar.set,
-            width=35
+            width=35,
+            bg=MIMIC_COLORS["input"],
+            fg=MIMIC_COLORS["foreground"],
+            selectbackground=MIMIC_COLORS["primary"],
+            selectforeground=MIMIC_COLORS["foreground"],
+            highlightbackground=MIMIC_COLORS["input"],
+            relief="flat",
         )
         self.module_listbox.pack(side="left", fill="both", expand=True)
         list_scrollbar.config(command=self.module_listbox.yview)
@@ -977,11 +1033,11 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         self._load_modules_inline()
         
         # ==================== 右上: 文字編輯器 ====================
-        right_frame = tk.Frame(main_frame, relief="groove", bd=2)
+        right_frame = tk.Frame(main_frame, bg=MIMIC_COLORS["panel"], relief="groove", bd=2)
         right_frame.grid(row=0, column=1, sticky="nsew", padx=(5, 0), pady=(0, 5))
         
         # 新增：摺疊軌跡顯示勾選框和圖形模式開關
-        trajectory_control = tk.Frame(right_frame)
+        trajectory_control = tk.Frame(right_frame, bg=MIMIC_COLORS["panel"])
         trajectory_control.pack(fill="x", pady=(0, 5))
         
         self.simplify_display_var = tk.BooleanVar(value=True)
@@ -990,7 +1046,13 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             text="摺疊軌跡顯示",
             variable=self.simplify_display_var,
             command=self._toggle_trajectory_display,
-            font=font_tuple(9)
+            font=font_tuple(9),
+            bg=MIMIC_COLORS["panel"],
+            fg=MIMIC_COLORS["foreground"],
+            activebackground=MIMIC_COLORS["panel"],
+            activeforeground=MIMIC_COLORS["foreground"],
+            selectcolor=MIMIC_COLORS["primary"],
+            highlightthickness=0,
         )
         simplify_check.pack(side="left", padx=5)
         
@@ -1002,7 +1064,13 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             text="圖形模式",
             variable=self.workflow_mode_var,
             command=self._toggle_workflow_mode,
-            font=font_tuple(9)
+            font=font_tuple(9),
+            bg=MIMIC_COLORS["panel"],
+            fg=MIMIC_COLORS["foreground"],
+            activebackground=MIMIC_COLORS["panel"],
+            activeforeground=MIMIC_COLORS["foreground"],
+            selectcolor=MIMIC_COLORS["primary"],
+            highlightthickness=0,
         )
         workflow_mode_check.pack(side="left", padx=15)
         
@@ -1014,7 +1082,13 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             text="網格模式",
             variable=self.grid_mode_var,
             command=self._toggle_grid_mode,
-            font=font_tuple(9)
+            font=font_tuple(9),
+            bg=MIMIC_COLORS["panel"],
+            fg=MIMIC_COLORS["foreground"],
+            activebackground=MIMIC_COLORS["panel"],
+            activeforeground=MIMIC_COLORS["foreground"],
+            selectcolor=MIMIC_COLORS["primary"],
+            highlightthickness=0,
         )
         grid_mode_check.pack(side="left", padx=15)
 
@@ -1025,7 +1099,13 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             text="ENG mode",
             variable=self.eng_mode_var,
             command=self._toggle_eng_mode,
-            font=font_tuple(9)
+            font=font_tuple(9),
+            bg=MIMIC_COLORS["panel"],
+            fg=MIMIC_COLORS["foreground"],
+            activebackground=MIMIC_COLORS["panel"],
+            activeforeground=MIMIC_COLORS["foreground"],
+            selectcolor=MIMIC_COLORS["primary"],
+            highlightthickness=0,
         )
         eng_mode_check.pack(side="left", padx=15)
         
@@ -1033,7 +1113,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         editor_font = ("LINE Seed TW", 10) if LINE_SEED_FONT_LOADED else font_tuple(10, monospace=True)
         
         # 創建編輯器容器（用於切換文字/畫布模式）
-        self.editor_container = tk.Frame(right_frame)
+        self.editor_container = tk.Frame(right_frame, bg=MIMIC_COLORS["panel"])
         self.editor_container.pack(fill="both", expand=True)
         
         # 文字編輯器
@@ -1050,13 +1130,20 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             maxundo=-1
         )
         self.text_editor.pack(fill="both", expand=True)
+        self.text_editor.vbar.configure(
+            bg=MIMIC_COLORS["input"],
+            troughcolor=MIMIC_COLORS["background"],
+            activebackground=MIMIC_COLORS["primary"],
+            highlightthickness=0,
+            width=12,
+        )
         
         # 建立網格編輯器容器（初始隱藏）
         self.grid_frame = tk.Frame(self.editor_container, bg="#252526")
         
         # 網格 Canvas 與滾動條，實現滾動功能
         self.grid_canvas = tk.Canvas(self.grid_frame, bg="#252526", highlightthickness=0)
-        self.grid_scrollbar = ttk.Scrollbar(self.grid_frame, orient="vertical", command=self.grid_canvas.yview)
+        self.grid_scrollbar = ttk.Scrollbar(self.grid_frame, orient="vertical", command=self.grid_canvas.yview, style="Mimic.Vertical.TScrollbar")
         
         # 網格內部容器，放置每一列
         self.grid_inner = tk.Frame(self.grid_canvas, bg="#252526")
@@ -1128,8 +1215,8 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         )
         
         # 添加滾動條
-        workflow_v_scroll = tk.Scrollbar(self.workflow_frame, orient="vertical", command=self.workflow_canvas.yview)
-        workflow_h_scroll = tk.Scrollbar(self.workflow_frame, orient="horizontal", command=self.workflow_canvas.xview)
+        workflow_v_scroll = tk.Scrollbar(self.workflow_frame, orient="vertical", command=self.workflow_canvas.yview, bg=MIMIC_COLORS["input"], troughcolor=MIMIC_COLORS["background"], activebackground=MIMIC_COLORS["primary"], highlightthickness=0, width=12)
+        workflow_h_scroll = tk.Scrollbar(self.workflow_frame, orient="horizontal", command=self.workflow_canvas.xview, bg=MIMIC_COLORS["input"], troughcolor=MIMIC_COLORS["background"], activebackground=MIMIC_COLORS["primary"], highlightthickness=0, width=12)
         self.workflow_canvas.configure(yscrollcommand=workflow_v_scroll.set, xscrollcommand=workflow_h_scroll.set)
         
         workflow_v_scroll.pack(side="right", fill="y")
@@ -1203,26 +1290,27 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         self.text_editor.bind("<Button-3>", self._show_context_menu)
         
         # ==================== 右下: 模組內容 ====================
-        module_frame = tk.Frame(main_frame, bg="#f5f5f5", relief="groove", bd=2)
+        module_frame = tk.Frame(main_frame, bg=MIMIC_COLORS["panel"], relief="groove", bd=2)
         module_frame.grid(row=1, column=1, sticky="nsew", padx=(5, 0), pady=(5, 0))
         module_frame.pack_propagate(False)
         
         # 模組標題與按鈕區
-        mod_top_frame = tk.Frame(module_frame, bg="#f5f5f5")
+        mod_top_frame = tk.Frame(module_frame, bg=MIMIC_COLORS["panel"])
         mod_top_frame.pack(fill="x", padx=5, pady=5)
         
         tk.Label(
             mod_top_frame,
             text="模組內容",
             font=font_tuple(10),
-            bg="#f5f5f5"
+            bg=MIMIC_COLORS["panel"],
+            fg=MIMIC_COLORS["foreground"]
         ).pack(side="left")
         
         tk.Button(
             mod_top_frame,
             text="儲存修改",
             command=self._save_module_edits_inline,
-            bg="#4CAF50",
+            bg=MIMIC_COLORS["success"],
             fg="white",
             font=font_tuple(9),
             padx=10,
@@ -1236,13 +1324,20 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             state="normal",
             bg="#1e1e1e",
             fg="#d4d4d4",
-            insertbackground="white",
+            insertbackground=MIMIC_COLORS["foreground"],
             selectbackground="#264f78",
             selectforeground="white",
             undo=True,
             maxundo=-1
         )
         self.module_preview.pack(fill="both", expand=True, padx=5, pady=5)
+        self.module_preview.vbar.configure(
+            bg=MIMIC_COLORS["input"],
+            troughcolor=MIMIC_COLORS["background"],
+            activebackground=MIMIC_COLORS["primary"],
+            highlightthickness=0,
+            width=12,
+        )
         
         # 為模組預覽框配置語法高亮標籤
         self.module_preview.tag_config("syntax_symbol", foreground="#d4d4d4")
@@ -1280,7 +1375,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
     def _show_message(self, title, message, msg_type="info"):
         """顯示自訂訊息對話視窗，不會改變父視窗位置"""
         dialog = tk.Toplevel(self)
-        set_window_icon(dialog)
+        apply_mimic_window_style(dialog, self)
         dialog.title(title)
         dialog.transient(self)  # 設定為編輯器的子視窗
         dialog.grab_set()  # 模態對話視窗
@@ -1293,17 +1388,17 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         color = color_map.get(msg_type, "#1976d2")
         
         # 主框架
-        frame = tk.Frame(dialog, bg="white", padx=20, pady=15)
+        frame = tk.Frame(dialog, bg=MIMIC_COLORS["panel"], padx=20, pady=15)
         frame.pack(fill="both", expand=True)
         
         # 標題列（圖示+訊息）
-        msg_frame = tk.Frame(frame, bg="white")
+        msg_frame = tk.Frame(frame, bg=MIMIC_COLORS["panel"])
         msg_frame.pack(fill="both", expand=True, pady=(0, 15))
         
-        icon_label = tk.Label(msg_frame, text=icon, font=font_tuple(20), bg="white", fg=color)
+        icon_label = tk.Label(msg_frame, text=icon, font=font_tuple(20), bg=MIMIC_COLORS["panel"], fg=color)
         icon_label.pack(side="left", padx=(0, 10))
         
-        msg_label = tk.Label(msg_frame, text=message, font=font_tuple(10), bg="white", fg="#333", justify="left", wraplength=300)
+        msg_label = tk.Label(msg_frame, text=message, font=font_tuple(10), bg=MIMIC_COLORS["panel"], fg=MIMIC_COLORS["foreground"], justify="left", wraplength=300)
         msg_label.pack(side="left", fill="both", expand=True)
         
         # 確認按鈕
@@ -1324,27 +1419,27 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         result = [False]  # 使用列表來儲存結果（可變物件）
         
         dialog = tk.Toplevel(self)
-        set_window_icon(dialog)
+        apply_mimic_window_style(dialog, self)
         dialog.title(title)
         dialog.transient(self)
         dialog.grab_set()
         
         # 主框架
-        frame = tk.Frame(dialog, bg="white", padx=20, pady=15)
+        frame = tk.Frame(dialog, bg=MIMIC_COLORS["panel"], padx=20, pady=15)
         frame.pack(fill="both", expand=True)
         
         # 訊息
-        msg_frame = tk.Frame(frame, bg="white")
+        msg_frame = tk.Frame(frame, bg=MIMIC_COLORS["panel"])
         msg_frame.pack(fill="both", expand=True, pady=(0, 15))
         
-        icon_label = tk.Label(msg_frame, text="[確認]", font=font_tuple(14, "bold"), bg="white", fg="#f57c00")
+        icon_label = tk.Label(msg_frame, text="[確認]", font=font_tuple(14, "bold"), bg=MIMIC_COLORS["panel"], fg="#f57c00")
         icon_label.pack(side="left", padx=(0, 10))
         
-        msg_label = tk.Label(msg_frame, text=message, font=font_tuple(10), bg="white", fg="#333", justify="left", wraplength=300)
+        msg_label = tk.Label(msg_frame, text=message, font=font_tuple(10), bg=MIMIC_COLORS["panel"], fg=MIMIC_COLORS["foreground"], justify="left", wraplength=300)
         msg_label.pack(side="left", fill="both", expand=True)
         
         # 按鈕列
-        btn_frame = tk.Frame(frame, bg="white")
+        btn_frame = tk.Frame(frame, bg=MIMIC_COLORS["panel"])
         btn_frame.pack()
         
         def on_yes():
@@ -2653,6 +2748,15 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
                 ("結束", "#F44336", None, ">結束>60秒後, T=0s500"),
             ]
         }
+        category_palette = {
+            "圖片辨識": MIMIC_COLORS["info"],
+            "滑鼠鍵盤": MIMIC_COLORS["primary"],
+            "流程控制": MIMIC_COLORS["warning"],
+            "迴圈控制": MIMIC_COLORS["success"],
+            "多條件與隨機": MIMIC_COLORS["info"],
+            "計時系統": MIMIC_COLORS["warning"],
+        }
+        self._category_palette = category_palette
         
         # 創建分類選單按鈕區（上方）
         category_btn_frame = tk.Frame(cmd_frame, bg="#2b2b2b")
@@ -2664,7 +2768,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         
         for idx, category_name in enumerate(self.button_categories.keys()):
             # 根據是否為當前分類設定初始顏色
-            initial_bg = "#4A90E2" if category_name == self.current_category else "#3a3a3a"
+            initial_bg = MIMIC_COLORS["primary"] if category_name == self.current_category else MIMIC_COLORS["input"]
             
             btn = tk.Button(
                 category_btn_frame,
@@ -2691,7 +2795,16 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         
         # 創建 Canvas 和 Scrollbar 以支援捲動（顯示當前分類的按鈕）
         canvas = tk.Canvas(button_area_frame, bg="#2b2b2b", highlightthickness=0)
-        scrollbar = tk.Scrollbar(button_area_frame, orient="vertical", command=canvas.yview)
+        scrollbar = tk.Scrollbar(
+            button_area_frame,
+            orient="vertical",
+            command=canvas.yview,
+            bg=MIMIC_COLORS["input"],
+            troughcolor=MIMIC_COLORS["background"],
+            activebackground=MIMIC_COLORS["primary"],
+            highlightthickness=0,
+            width=12,
+        )
         
         # 可捲動的按鈕容器
         self.button_container = tk.Frame(canvas, bg="#2b2b2b")
@@ -2742,9 +2855,9 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         # 更新分類按鈕的顏色
         for cat_name, btn in self.category_buttons.items():
             if cat_name == category_name:
-                btn.config(bg="#4A90E2")  # 選中的顏色
+                btn.config(bg=MIMIC_COLORS["primary"])
             else:
-                btn.config(bg="#3a3a3a")  # 未選中的顏色
+                btn.config(bg=MIMIC_COLORS["input"])
         
         # 顯示該分類的按鈕
         self._show_category_buttons(category_name)
@@ -2757,11 +2870,13 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         
         # 獲取該分類的按鈕列表
         buttons = self.button_categories.get(category_name, [])
+        button_color = self._category_palette.get(category_name, MIMIC_COLORS["primary"])
         
         # 創建按鈕（每行3個）
         for idx, (text, color, command, template) in enumerate(buttons):
             row = idx // 3
             col = idx % 3
+            color = button_color
             
             if command:
                 # 特殊功能按鈕（如圖片辨識）
@@ -2861,7 +2976,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         
         # 創建對話視窗選擇模組
         dialog = tk.Toplevel(self)
-        set_window_icon(dialog)
+        apply_mimic_window_style(dialog, self)
         dialog.title("選擇模組")
         dialog.minsize(400, 300)
         dialog.transient(self)
@@ -2930,7 +3045,16 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         
         # 創建 Canvas 和滾動條（深色樣式）
         canvas = tk.Canvas(container, bg="#1e1e1e", highlightthickness=0)
-        scrollbar = tk.Scrollbar(container, orient="vertical", command=canvas.yview, bg="#2d2d30", troughcolor="#1e1e1e", width=12)
+        scrollbar = tk.Scrollbar(
+            container,
+            orient="vertical",
+            command=canvas.yview,
+            bg=MIMIC_COLORS["input"],
+            troughcolor=MIMIC_COLORS["background"],
+            activebackground=MIMIC_COLORS["primary"],
+            highlightthickness=0,
+            width=12,
+        )
         scrollable_frame = tk.Frame(canvas, bg="#1e1e1e")
         
         scrollable_frame.bind(
@@ -4693,7 +4817,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         
         # 創建說明視窗
         help_win = tk.Toplevel(self)
-        set_window_icon(help_win)
+        apply_mimic_window_style(help_win, self)
         help_win.title("圖片辨識使用說明")
         help_win.minsize(600, 550)
         help_win.resizable(False, False)
@@ -4703,8 +4827,9 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             help_win,
             wrap="word",
             font=font_tuple(9),
-            bg="#f5f5f5",
-            fg="#333333",
+            bg=MIMIC_COLORS["input"],
+            fg=MIMIC_COLORS["foreground"],
+            insertbackground=MIMIC_COLORS["foreground"],
             padx=15,
             pady=15,
             relief="flat"
@@ -4718,7 +4843,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             help_win,
             text="知道了",
             font=font_tuple(10, "bold"),
-            bg="#4CAF50",
+            bg=MIMIC_COLORS["success"],
             fg="white",
             padx=30,
             pady=8,
@@ -4912,26 +5037,26 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         result = {"confirmed": False, "name": None}
         
         # 主框架
-        main_frame = tk.Frame(dialog, bg="white", padx=20, pady=20)
+        main_frame = tk.Frame(dialog, bg=MIMIC_COLORS["panel"], padx=20, pady=20)
         main_frame.pack(fill="both", expand=True)
         
         # ========== 命名區域 ==========
-        name_frame = tk.Frame(main_frame, bg="white")
+        name_frame = tk.Frame(main_frame, bg=MIMIC_COLORS["panel"])
         name_frame.pack(fill="x", pady=(0, 15))
         
         tk.Label(
             name_frame,
             text="請輸入圖片名稱",
             font=font_tuple(11, "bold"),
-            bg="white",
-            fg="#1976d2"
+            bg=MIMIC_COLORS["panel"],
+            fg=MIMIC_COLORS["info"]
         ).pack(anchor="w", pady=(0, 10))
         
         # 輸入框
-        input_frame = tk.Frame(name_frame, bg="white")
+        input_frame = tk.Frame(name_frame, bg=MIMIC_COLORS["panel"])
         input_frame.pack(anchor="w")
         
-        tk.Label(input_frame, text="pic", font=font_tuple(10, "bold"), bg="white").pack(side="left")
+        tk.Label(input_frame, text="pic", font=font_tuple(10, "bold"), bg=MIMIC_COLORS["panel"], fg=MIMIC_COLORS["foreground"]).pack(side="left")
         
         name_entry = tk.Entry(input_frame, width=25, font=font_tuple(10))
         name_entry.pack(side="left", padx=5)
@@ -4943,19 +5068,19 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         tk.Frame(main_frame, height=1, bg="#e0e0e0").pack(fill="x", pady=10)
         
         # ========== 預覽與去背區域 ==========
-        preview_frame = tk.Frame(main_frame, bg="white")
+        preview_frame = tk.Frame(main_frame, bg=MIMIC_COLORS["panel"])
         preview_frame.pack(fill="both", expand=True)
         
         tk.Label(
             preview_frame,
             text="圖片預覽與去背",
             font=font_tuple(11, "bold"),
-            bg="white",
-            fg="#1976d2"
+            bg=MIMIC_COLORS["panel"],
+            fg=MIMIC_COLORS["info"]
         ).pack(anchor="w", pady=(0, 5))
         
         # 二值化控制區
-        bin_frame = tk.Frame(preview_frame, bg="#f5f5f5", relief="solid", bd=1)
+        bin_frame = tk.Frame(preview_frame, bg=MIMIC_COLORS["input"], relief="solid", bd=1)
         bin_frame.pack(fill="x", pady=(0, 10), padx=5)
         
         enable_bin_var = tk.BooleanVar(value=False)
@@ -5002,17 +5127,17 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             img_label.configure(image=photo)
             img_label.image = photo
 
-        ctrl_top = tk.Frame(bin_frame, bg="#f5f5f5")
+        ctrl_top = tk.Frame(bin_frame, bg=MIMIC_COLORS["input"])
         ctrl_top.pack(fill="x", padx=10, pady=5)
         
-        tk.Checkbutton(ctrl_top, text="啟用二值化去背", variable=enable_bin_var, command=update_preview, bg="#f5f5f5").pack(side="left")
-        tk.Checkbutton(ctrl_top, text="反轉黑白", variable=invert_bin_var, command=update_preview, bg="#f5f5f5").pack(side="left", padx=10)
+        tk.Checkbutton(ctrl_top, text="啟用二值化去背", variable=enable_bin_var, command=update_preview, bg=MIMIC_COLORS["input"], fg=MIMIC_COLORS["foreground"], selectcolor=MIMIC_COLORS["primary"]).pack(side="left")
+        tk.Checkbutton(ctrl_top, text="反轉黑白", variable=invert_bin_var, command=update_preview, bg=MIMIC_COLORS["input"], fg=MIMIC_COLORS["foreground"], selectcolor=MIMIC_COLORS["primary"]).pack(side="left", padx=10)
         
-        ctrl_bot = tk.Frame(bin_frame, bg="#f5f5f5")
+        ctrl_bot = tk.Frame(bin_frame, bg=MIMIC_COLORS["input"])
         ctrl_bot.pack(fill="x", padx=10, pady=(0, 5))
         
-        tk.Label(ctrl_bot, text="亮度門檻:", bg="#f5f5f5").pack(side="left")
-        slider = tk.Scale(ctrl_bot, from_=0, to=255, orient="horizontal", variable=threshold_var, command=update_preview, bg="#f5f5f5", length=300)
+        tk.Label(ctrl_bot, text="亮度門檻:", bg=MIMIC_COLORS["input"], fg=MIMIC_COLORS["foreground"]).pack(side="left")
+        slider = tk.Scale(ctrl_bot, from_=0, to=255, orient="horizontal", variable=threshold_var, command=update_preview, bg=MIMIC_COLORS["input"], fg=MIMIC_COLORS["foreground"], troughcolor=MIMIC_COLORS["primary"], length=300)
         slider.pack(side="left", padx=5)
         
         img_label = tk.Label(preview_frame, bg="gray", relief="solid", borderwidth=1)
@@ -5021,7 +5146,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         update_preview()
         
         # ========== 按鈕區域 ==========
-        btn_frame = tk.Frame(main_frame, bg="white")
+        btn_frame = tk.Frame(main_frame, bg=MIMIC_COLORS["panel"])
         btn_frame.pack(fill="x")
         
         def on_confirm():
@@ -5628,7 +5753,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             
             # 創建結果對話視窗
             dialog = tk.Toplevel(self)
-            set_window_icon(dialog)
+            apply_mimic_window_style(dialog, self)
             dialog.title("文字辨識結果 (OCR)")
             dialog.minsize(600, 700)
             dialog.resizable(True, True)
@@ -5637,7 +5762,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             dialog.grab_set()
             
             # 主框架
-            main_frame = tk.Frame(dialog, bg="white", padx=15, pady=15)
+            main_frame = tk.Frame(dialog, bg=MIMIC_COLORS["panel"], padx=15, pady=15)
             main_frame.pack(fill="both", expand=True)
             
             # 標題
@@ -5645,8 +5770,8 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
                 main_frame,
                 text=" 文字辨識結果",
                 font=font_tuple(14, "bold"),
-                bg="white",
-                fg="#333333"
+                bg=MIMIC_COLORS["panel"],
+                fg=MIMIC_COLORS["foreground"]
             )
             title_label.pack(pady=(0, 10))
             
@@ -5655,8 +5780,8 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
                 main_frame,
                 text="截圖預覽",
                 font=font_tuple(9, "bold"),
-                bg="white",
-                fg="#555555"
+                bg=MIMIC_COLORS["panel"],
+                fg=MIMIC_COLORS["foreground"]
             )
             preview_frame.pack(fill="x", pady=(0, 10))
             
@@ -5668,7 +5793,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             preview_img = screenshot.resize(new_size, Image.Resampling.LANCZOS)
             photo = ImageTk.PhotoImage(preview_img)
             
-            preview_label = tk.Label(preview_frame, image=photo, bg="white")
+            preview_label = tk.Label(preview_frame, image=photo, bg=MIMIC_COLORS["panel"])
             preview_label.image = photo  # 保持引用
             preview_label.pack(padx=5, pady=5)
             
@@ -5677,8 +5802,8 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
                 main_frame,
                 text="辨識結果",
                 font=font_tuple(9, "bold"),
-                bg="white",
-                fg="#555555"
+                bg=MIMIC_COLORS["panel"],
+                fg=MIMIC_COLORS["foreground"]
             )
             result_frame.pack(fill="both", expand=True, pady=(0, 10))
             
@@ -5687,8 +5812,8 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
                 result_frame,
                 text="正在辨識中，請稍候...",
                 font=font_tuple(10),
-                bg="white",
-                fg="#666666"
+                bg=MIMIC_COLORS["panel"],
+                fg=MIMIC_COLORS["muted"]
             )
             progress_label.pack(pady=20)
             
@@ -5698,12 +5823,20 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
                 font=font_tuple(11, monospace=True),
                 wrap="word",
                 height=8,
-                bg="#f5f5f5",
-                fg="#333333"
+                bg=MIMIC_COLORS["input"],
+                fg=MIMIC_COLORS["foreground"],
+                insertbackground=MIMIC_COLORS["foreground"]
+            )
+            result_text.vbar.configure(
+                bg=MIMIC_COLORS["input"],
+                troughcolor=MIMIC_COLORS["background"],
+                activebackground=MIMIC_COLORS["primary"],
+                highlightthickness=0,
+                width=12,
             )
             
             # 按鈕區
-            button_frame = tk.Frame(main_frame, bg="white")
+            button_frame = tk.Frame(main_frame, bg=MIMIC_COLORS["panel"])
             button_frame.pack(fill="x", pady=(10, 0))
             
             result_data = {"text": ""}
@@ -8015,6 +8148,7 @@ if __name__ == "__main__":
 class ImageGalleryViewer(tk.Toplevel):
     def __init__(self, parent, editor):
         super().__init__(parent)
+        apply_mimic_window_style(self, parent)
         self.editor = editor
         self.title("圖庫")
         

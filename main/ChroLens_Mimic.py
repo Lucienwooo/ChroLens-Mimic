@@ -1455,7 +1455,20 @@ class RecorderApp(tb.Window):
 
         # 左側選單（只有3項，移除整體設定）
         lang_map = LANG_MAP.get(saved_lang, LANG_MAP["繁體中文"])
-        self.page_menu = tk.Listbox(self.left_column_frame, width=15, font=("Microsoft JhengHei", 11), height=10)
+        self.page_menu = tk.Listbox(
+            self.left_column_frame,
+            width=15,
+            font=font_tuple(11),
+            height=10,
+            bg="#222222",
+            fg="#f5f5f5",
+            selectbackground="#375a7f",
+            selectforeground="#ffffff",
+            highlightbackground="#222222",
+            highlightcolor="#375a7f",
+            relief="flat",
+            borderwidth=0,
+        )
         self.page_menu.insert(0, lang_map["1.日誌顯示"])
         self.page_menu.insert(1, lang_map["2.腳本設定"])
         self.page_menu.insert(2, lang_map["3.指令編輯器"])
@@ -1577,7 +1590,14 @@ class RecorderApp(tb.Window):
         log_inner_frame.grid_rowconfigure(1, weight=1)
 
         # --- 右側群組播放佇列 ---
-        self.playlist_frame = tb.Labelframe(self.log_page_frame, text=f" [ {lang_map.get('群組播放佇列', '群組播放佇列')} ] ")
+        playlist_style = tb.Style()
+        playlist_style.configure("Playlist.TLabelframe", font=font_tuple(8))
+        playlist_style.configure("Playlist.TButton", font=font_tuple(9), padding=(2, 1))
+        self.playlist_frame = tb.Labelframe(
+            self.log_page_frame,
+            text=f" [ {lang_map.get('群組播放佇列', '群組播放佇列')} ] ",
+            style="Playlist.TLabelframe",
+        )
         self.playlist_frame.grid(row=0, column=1, sticky="nsew")
         
         # 播放佇列按鈕區
@@ -1585,19 +1605,19 @@ class RecorderApp(tb.Window):
         pl_btn_frame.pack(fill="x", padx=5, pady=5)
         
         # Buttons: "讀取腳本", "清除", "取消/恢復", "儲存組合", "隨機"
-        self.pl_load_btn = tb.Button(pl_btn_frame, text=lang_map.get("讀取腳本", "讀取腳本"), bootstyle="info-outline", command=self.pl_load_scripts)
+        self.pl_load_btn = tb.Button(pl_btn_frame, text=lang_map.get("讀取腳本", "讀取腳本"), width=5, padding=(2, 1), style="Playlist.TButton", bootstyle="info-outline", command=self.pl_load_scripts)
         self.pl_load_btn.pack(side="left", padx=2)
         
-        self.pl_clear_btn = tb.Button(pl_btn_frame, text=lang_map.get("清除", "清除"), bootstyle="danger-outline", command=self.pl_clear)
+        self.pl_clear_btn = tb.Button(pl_btn_frame, text=lang_map.get("清除", "清除"), width=3, padding=(2, 1), style="Playlist.TButton", bootstyle="danger-outline", command=self.pl_clear)
         self.pl_clear_btn.pack(side="left", padx=2)
         
-        self.pl_toggle_btn = tb.Button(pl_btn_frame, text=lang_map.get("取消/恢復", "取消/恢復"), bootstyle="warning-outline", command=self.pl_toggle)
+        self.pl_toggle_btn = tb.Button(pl_btn_frame, text=lang_map.get("取消/恢復", "取消/恢復"), width=6, padding=(2, 1), style="Playlist.TButton", bootstyle="warning-outline", command=self.pl_toggle)
         self.pl_toggle_btn.pack(side="left", padx=2)
         
-        self.pl_save_btn = tb.Button(pl_btn_frame, text=lang_map.get("儲存組合", "儲存組合"), bootstyle="success-outline", command=self.pl_save)
+        self.pl_save_btn = tb.Button(pl_btn_frame, text=lang_map.get("儲存組合", "儲存組合"), width=6, padding=(2, 1), style="Playlist.TButton", bootstyle="success-outline", command=self.pl_save)
         self.pl_save_btn.pack(side="left", padx=2)
         
-        self.pl_sync_btn = tb.Button(pl_btn_frame, text=lang_map.get("同步", "同步"), bootstyle="info-outline", command=self.pl_sync_all)
+        self.pl_sync_btn = tb.Button(pl_btn_frame, text=lang_map.get("同步", "同步"), width=3, padding=(2, 1), style="Playlist.TButton", bootstyle="info-outline", command=self.pl_sync_all)
         self.pl_sync_btn.pack(side="left", padx=2)
         
         # (已移除上下移動按鈕，因清單支援直接拖曳)
@@ -1719,6 +1739,7 @@ class RecorderApp(tb.Window):
             "0.6 (極度寬鬆)", "0.65", "0.7 (預設較寬鬆)", "0.75", 
             "0.8 (建議值)", "0.85", "0.9 (嚴格)", "0.95 (極為嚴格)"
         ]
+        self.img_threshold_var.set(thresholds[4])
         self.img_threshold_combo = tb.Combobox(
             self.script_right_frame, textvariable=self.img_threshold_var, values=thresholds, 
             width=14, state="readonly", style="My.TCombobox"
@@ -1865,13 +1886,14 @@ class RecorderApp(tb.Window):
         """顯示管理員權限警告"""
         try:
             # 建立自訂對話方塊以確保顯示正確的視窗圖示
-            dialog = tk.Toplevel(self)
+            dialog = tb.Toplevel(self)
             dialog.title("權限通知")
             dialog.resizable(False, False)
-            set_window_icon(dialog)
+            from utils.utils import apply_mimic_window_style
+            apply_mimic_window_style(dialog, self)
             
             # 先佈局元件，讓系統自動計算所需大小
-            lbl = tb.Label(dialog, text="確保所有功能正常運作,是否以管理者權限再次開啟?", wraplength=350, justify="center", font=("", 11))
+            lbl = tb.Label(dialog, text="確保所有功能正常運作,是否以管理者權限再次開啟?", wraplength=350, justify="center", style="My.TLabel")
             lbl.pack(pady=30, padx=30)
             
             btn_frame = tb.Frame(dialog)
@@ -1964,9 +1986,14 @@ class RecorderApp(tb.Window):
         self.models_loaded = True
         self.log("AI 模型已全數載入完成，所有功能已就緒！")
         
-        from core.recorder import CoreRecorder
-        if not hasattr(self, 'core_recorder') or self.core_recorder is None:
-            self.core_recorder = CoreRecorder(logger=self.log, app=self)
+        try:
+            from core.recorder import CoreRecorder
+            if not hasattr(self, 'core_recorder') or self.core_recorder is None:
+                self.core_recorder = CoreRecorder(logger=self.log, app=self)
+        except Exception as recorder_error:
+            self.core_recorder = None
+            self.log(f"[錯誤] 核心錄製器初始化失敗: {recorder_error}")
+            self.log("[提示] 請在目前使用的 .venv 執行: python -m pip install -r requirements.txt")
             
         if not hasattr(self, 'vde') or self.vde is None:
             try:
@@ -2562,7 +2589,7 @@ class RecorderApp(tb.Window):
         """顯示版本資訊對話視窗"""
         try:
             from utils.version_manager import VersionManager
-            from version_info_dialog import VersionInfoDialog
+            from ui.version_info_dialog import VersionInfoDialog
             
             # 創建版本管理器
             vm = VersionManager(VERSION, logger=self.log)
@@ -3001,6 +3028,9 @@ class RecorderApp(tb.Window):
         """開始錄製 (v2.6.5 - 簡化版，參考2.5穩定機制)"""
         if self.recording:
             return
+        if self.core_recorder is None:
+            self.log("[錯誤] 錄製器尚未初始化，請先安裝 requirements.txt 的依賴並重新啟動程式。")
+            return
         
         # 當群組播放正在執行時，阻擋錄製操作
         if getattr(self, '_is_playlist_playing', False):
@@ -3043,7 +3073,7 @@ class RecorderApp(tb.Window):
         self.log(f"[{format_time(time.time())}] 開始錄製...")
         
         #  修正：直接調用 core_recorder.start_record() 以確保完整初始化
-        if hasattr(self, 'core_recorder'):
+        if self.core_recorder is not None:
             self._record_start_time = self.core_recorder.start_record()
             if self._record_start_time is None:
                 self._record_start_time = time.time()
@@ -3224,6 +3254,9 @@ class RecorderApp(tb.Window):
     def play_record(self):
         """開始執行"""
         if self.playing:
+            return
+        if self.core_recorder is None:
+            self.log("[錯誤] 播放器尚未初始化，請先安裝 requirements.txt 的依賴並重新啟動程式。")
             return
 
         # 【 Beta 】播放前先掃描並清除廣告/彈窗

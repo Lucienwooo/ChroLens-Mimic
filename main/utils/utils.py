@@ -17,6 +17,20 @@ import sys
 # ─── 圖示路徑 ────────────────────────────────────────────
 ICON_NAME = "umi_奶茶色.ico"
 
+# 與主程式 darkly 主題一致的基礎色彩，供 tk/Toplevel 子視窗共用。
+MIMIC_COLORS = {
+    "background": "#222222",
+    "panel": "#2b2b2b",
+    "input": "#303030",
+    "foreground": "#f5f5f5",
+    "muted": "#aaaaaa",
+    "primary": "#375a7f",
+    "info": "#3498db",
+    "success": "#00bc8c",
+    "warning": "#f39c12",
+    "danger": "#e74c3c",
+}
+
 def get_icon_path() -> str:
     """取得圖示檔案路徑（打包後和開發環境通用）"""
     try:
@@ -54,6 +68,20 @@ def set_window_icon(window) -> None:
             window.iconbitmap(icon_path)
     except Exception:
         pass
+
+
+def apply_mimic_window_style(window, parent=None) -> None:
+    """套用主程式的 darkly 基礎外觀到一般 Tk 子視窗。"""
+    try:
+        window.configure(bg=MIMIC_COLORS["background"])
+    except Exception:
+        pass
+    set_window_icon(window)
+    if parent is not None:
+        try:
+            window.transient(parent)
+        except Exception:
+            pass
 
 
 def center_window(window, width: int, height: int, parent=None) -> None:

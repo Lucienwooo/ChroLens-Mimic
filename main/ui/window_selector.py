@@ -13,11 +13,14 @@ from PIL import Image, ImageTk
 import ctypes
 
 try:
-    from utils.utils import get_icon_path, set_window_icon
+    from utils.utils import apply_mimic_window_style, get_icon_path, set_window_icon
 except ImportError:
     def get_icon_path(): return "umi_奶茶.ico"
     def set_window_icon(w):
         try: w.iconbitmap(get_icon_path())
+        except: pass
+    def apply_mimic_window_style(w, parent=None):
+        try: w.configure(bg="#222222")
         except: pass
 
 # --- Icon Cache ---
@@ -126,6 +129,7 @@ class WindowSelectorDialog(tb.Toplevel):
     """
     def __init__(self, parent, on_select):
         super().__init__(parent)
+        apply_mimic_window_style(self, parent)
         self.title("選擇目標視窗")
         self.resizable(True, True)
         self.transient(parent)

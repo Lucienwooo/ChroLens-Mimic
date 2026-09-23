@@ -16,11 +16,15 @@ import os
 import sys
 
 try:
-    from utils.utils import get_icon_path, set_window_icon
+    from utils.utils import apply_mimic_window_style, get_icon_path, set_window_icon, MIMIC_COLORS
 except ImportError:
     def get_icon_path(): return "umi_奶茶色.ico"
     def set_window_icon(w):
         try: w.iconbitmap(get_icon_path())
+        except: pass
+    MIMIC_COLORS = {"background": "#222222", "input": "#303030", "foreground": "#f5f5f5"}
+    def apply_mimic_window_style(w, parent=None):
+        try: w.configure(bg=MIMIC_COLORS["background"])
         except: pass
 
 
@@ -38,6 +42,7 @@ class VersionInfoDialog(tb.Toplevel):
             on_update_callback: 更新完成後的回調函數
         """
         super().__init__(parent)
+        apply_mimic_window_style(self, parent)
         
         self.parent = parent
         self.version_manager = version_manager
@@ -168,7 +173,12 @@ class VersionInfoDialog(tb.Toplevel):
             update_notes_frame,
             wrap=tk.WORD,
             font=("Microsoft JhengHei", 9),
-            height=8
+            height=8,
+            bg=MIMIC_COLORS["input"],
+            fg=MIMIC_COLORS["foreground"],
+            insertbackground=MIMIC_COLORS["foreground"],
+            relief="flat",
+            borderwidth=0,
         )
         self.update_notes_text.pack(fill=BOTH, expand=YES)
         self.update_notes_text.insert("1.0", "檢查中...")

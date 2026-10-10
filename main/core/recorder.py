@@ -15,6 +15,11 @@ from PIL import ImageGrab
 import tkinter as tk
 from PIL import Image, ImageTk
 
+try:
+    import keyboard
+except ImportError:
+    keyboard = None
+
 #  優化：引入更快的螢幕截圖庫
 try:
     import mss
@@ -42,15 +47,27 @@ except ImportError:
 
 #  v2.9.0: 匯入強化圖片辨識模組
 try:
-    from vision.image_matcher import get_matcher, HybridMatcher
+    from vision.image_matcher import get_matcher, HybridMatcher, _validate_masked_match
     IMAGE_MATCHER_AVAILABLE = True
 except ImportError:
     try:
-        from vision.image_matcher import get_matcher, HybridMatcher
+        from vision.image_matcher import get_matcher, HybridMatcher, _validate_masked_match
         IMAGE_MATCHER_AVAILABLE = True
     except ImportError:
         IMAGE_MATCHER_AVAILABLE = False
         print("️ 強化圖片辨識模組未載入")
+
+if not IMAGE_MATCHER_AVAILABLE:
+    def _validate_masked_match(screen_gray, template_gray, mask, match_loc, score):
+        x, y = match_loc
+        height, width = template_gray.shape[:2]
+        matched = screen_gray[y:y + height, x:x + width]
+        visible = mask > 0
+        if matched.shape != template_gray.shape or not np.any(visible):
+            return -1.0
+        difference = cv2.absdiff(matched, template_gray)
+        pixel_score = 1.0 - float(np.mean(difference[visible])) / 255.0
+        return min(float(score), max(0.0, pixel_score))
 
 
 
@@ -636,6 +653,8 @@ class CoreRecorder:
         # 圖片辨識相關
         self._image_cache = {}  # 快取已載入的圖片 {display_name: (image_array, image_path)}
         self._images_dir = None  # 圖片目錄路徑
+        self._image_found_sound_lock = threading.Lock()
+        self._last_image_found_sound_at = 0.0
         self._border_window = None  # 邊框視窗
         self._current_region = None  # 當前辨識範圍（全域狀態，由 >範圍結束 清除）
         
@@ -951,9 +970,9 @@ class CoreRecorder:
         v2.6.5 之後改為僅重置錄製相關旗標，避免 F9/F10 快捷鍵被移除。
         """
         # 重置錄製相關的內部變數，避免 keyboard 以為仍在錄製
-        if hasattr(keyboard, '_recording'):
+        if keyboard is not None and hasattr(keyboard, '_recording'):
             keyboard._recording = None
-        if hasattr(keyboard, '_recorded_events'):
+        if keyboard is not None and hasattr(keyboard, '_recorded_events'):
             keyboard._recorded_events = []
         # 釋放被標記仍按下的鍵，避免影響下一輪錄製
         try:
@@ -1026,13 +1045,16 @@ class CoreRecorder:
             self._mouse_pressed = False
 
             # 嘗試啟動 keyboard 錄製（可能在打包後失敗）
-            try:
-                keyboard.start_recording()
-                self._keyboard_recording = True
-                self.logger("[錄製] keyboard 模組已啟動")
-            except Exception as e:
+            if keyboard is not None:
+                try:
+                    keyboard.start_recording()
+                    self._keyboard_recording = True
+                    self.logger("[錄製] keyboard 模組已啟動")
+                except Exception as e:
+                    self._keyboard_recording = False
+                    self.logger(f"[錄製] keyboard 模組啟動失敗，改用 pynput: {e}")
+            else:
                 self._keyboard_recording = False
-                self.logger(f"[錄製] keyboard 模組啟動失敗（預期行為）: {e}")
 
             # v2.9.0: 同時啟動 pynput 鍵盤監聽（更穩定）
             self._keyboard_events = []
@@ -2431,12 +2453,18 @@ class CoreRecorder:
                 self.logger(f"[圖片辨識] 開始辨識: {image_name}" + 
                           (f" (範圍: {region})" if region else ""))
                 
+                sound_config = {
+                    "mode": event.get("sound_mode", "off"),
+                    "path": event.get("sound_path", ""),
+                    "repeat": event.get("sound_repeat", 1),
+                }
                 pos = self.find_image_on_screen(
                     image_name, 
                     threshold=confidence, 
                     fast_mode=True,
                     show_border=show_border,
-                    region=region
+                    region=region,
+                    sound_config=sound_config,
                 )
                 
                 if pos:
@@ -2938,8 +2966,8 @@ class CoreRecorder:
                     self.logger(f"[AI]  發現驗證碼區塊: ({x}, {y}, {w}, {h}), 內容: {text}")
                     
                     # [新功能] AI 紅框追蹤效果 (v2.8.9)
-                    if hasattr(self.recorder, 'highlight_area'):
-                        self.recorder.highlight_area(x, y, w, h)
+                    if self.app and hasattr(self.app, 'highlight_area'):
+                        self.app.highlight_area(x, y, w, h)
                         
                     # [懸浮診斷視窗] 顯示辨識結果
                     self.show_ocr_diagnostic(crop, text)
@@ -4042,7 +4070,61 @@ class CoreRecorder:
             del self._motion_history[image_name]
         self.logger(f"[追蹤] 已停用 {image_name} 的追蹤模式")
     
-    def find_image_on_screen(self, image_name_or_path, threshold=0.8, region=None, multi_scale=True, fast_mode=False, use_features_fallback=True, show_border=False, enable_tracking=False, strict_mode=True):
+    def find_image_on_screen(self, image_name_or_path, threshold=0.8, region=None, multi_scale=True, fast_mode=False, use_features_fallback=True, show_border=False, enable_tracking=False, strict_mode=True, sound_config=None):
+        pos = self._find_image_on_screen_impl(
+            image_name_or_path,
+            threshold,
+            region,
+            multi_scale,
+            fast_mode,
+            use_features_fallback,
+            show_border,
+            enable_tracking,
+            strict_mode,
+        )
+        if pos is not None:
+            self._notify_image_found(sound_config)
+        return pos
+
+    def _notify_image_found(self, sound_config=None):
+        if not self.playing:
+            return
+        if not getattr(self.app, "sound_enabled", False):
+            return
+        if sound_config and sound_config.get("mode") == "off":
+            return
+
+        now = time.monotonic()
+        with self._image_found_sound_lock:
+            if now - self._last_image_found_sound_at < 0.9:
+                return
+            self._last_image_found_sound_at = now
+
+        threading.Thread(
+            target=self._play_image_found_sound,
+            args=(sound_config,),
+            daemon=True,
+        ).start()
+
+    @staticmethod
+    def _play_image_found_sound(sound_config=None):
+        try:
+            import winsound
+            sound_config = sound_config or {}
+            repeat = max(1, min(10, int(sound_config.get("repeat", 1))))
+            if sound_config.get("mode") == "custom":
+                sound_path = sound_config.get("path", "")
+                if os.path.isfile(sound_path):
+                    for _ in range(repeat):
+                        winsound.PlaySound(sound_path, winsound.SND_FILENAME)
+                return
+            for _ in range(repeat):
+                winsound.Beep(880, 70)
+                winsound.Beep(1175, 95)
+        except Exception:
+            pass
+
+    def _find_image_on_screen_impl(self, image_name_or_path, threshold=0.8, region=None, multi_scale=True, fast_mode=False, use_features_fallback=True, show_border=False, enable_tracking=False, strict_mode=True):
         # 讀取單獨腳本指定的辨識容錯率
         global_th = getattr(self, "image_threshold", 0)
         if global_th > 0:
@@ -4184,15 +4266,19 @@ class CoreRecorder:
             
             #  極速模式：單一演算法、原始尺寸
             if fast_mode:
-                # 使用最快的 TM_CCOEFF_NORMED 算法
-                result = cv2.matchTemplate(screen_cv, template_gray, cv2.TM_CCOEFF_NORMED)
+                if mask is not None:
+                    result = cv2.matchTemplate(screen_cv, template_gray, cv2.TM_CCORR_NORMED, mask=mask)
+                else:
+                    result = cv2.matchTemplate(screen_cv, template_gray, cv2.TM_CCOEFF_NORMED)
                 min_val, max_val, min_loc, max_loc = cv2.minMaxLoc(result)
+                if mask is not None:
+                    max_val = _validate_masked_match(screen_cv, template_gray, mask, max_loc, max_val)
                 
                 if max_val >= threshold:
                     h, w = template_gray.shape
                     
                     #  v2.8.3 嚴格模式：驗證匹配區域是否真的與模板一致
-                    if strict_mode:
+                    if strict_mode and mask is None:
                         verified = self._verify_match_strict(
                             screen_cv, template_gray, max_loc, 
                             threshold=0.85  # 嚴格驗證閾值由0.92放寬至0.85，提升不同DPI/抗鋸齒容錯度
@@ -4256,11 +4342,11 @@ class CoreRecorder:
             
             #  標準模式：多尺度模板匹配（主要方法，支援遮罩）
             if multi_scale:
-                scales = [0.95, 1.0, 1.05]  #  優化：僅保留3個尺度，目標0.5秒內完成
+                scales = [0.75, 0.85, 0.95, 1.0, 1.05, 1.15, 1.25, 1.5, 1.75, 2.0, 2.125, 2.25, 2.5]
                 for scale in scales:
                     if scale != 1.0:
-                        width = int(template_gray.shape[1] * scale)
-                        height = int(template_gray.shape[0] * scale)
+                        width = int(round(template_gray.shape[1] * scale))
+                        height = int(round(template_gray.shape[0] * scale))
                         if width < 10 or height < 10 or width > screen_cv.shape[1] or height > screen_cv.shape[0]:
                             continue
                         scaled_template = cv2.resize(template_gray, (width, height), interpolation=cv2.INTER_LINEAR)  #  使用INTER_LINEAR加快速度
@@ -4275,7 +4361,9 @@ class CoreRecorder:
                         self.logger(f"[圖片辨識] 使用透明遮罩進行匹配 (尺度:{scale:.2f})")
                         result = cv2.matchTemplate(screen_cv, scaled_template, cv2.TM_CCORR_NORMED, mask=scaled_mask)
                         min_val, max_val, min_loc, max_loc = cv2.minMaxLoc(result)
-                        score = max_val
+                        score = _validate_masked_match(
+                            screen_cv, scaled_template, scaled_mask, max_loc, max_val
+                        )
                         loc = max_loc
                     else:
                         # 無遮罩： 優化：只使用最快的相關係數法
@@ -4297,7 +4385,10 @@ class CoreRecorder:
                 else:
                     result = cv2.matchTemplate(screen_cv, template_gray, cv2.TM_CCOEFF_NORMED)
                 min_val, max_val, min_loc, max_loc = cv2.minMaxLoc(result)
-                best_match_val = max_val
+                best_match_val = (
+                    _validate_masked_match(screen_cv, template_gray, mask, max_loc, max_val)
+                    if mask is not None else max_val
+                )
                 best_match_loc = max_loc
                 best_template_size = (template_gray.shape[1], template_gray.shape[0])
             

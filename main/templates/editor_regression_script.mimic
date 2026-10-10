@@ -1,0 +1,60 @@
+# ChroLens Mimic 編輯器回歸測試腳本
+# 僅供文字、網格、ENG mode、軌跡摺疊及圖形模式切換測試，請勿直接播放。
+# EDITOR_TEST_IMAGE 與 EDITOR_TEST_TEXT 是佔位名稱，沒有對應測試素材。
+
+# 基本滑鼠與時間戳
+>移動至(120,180), T=0s000
+>移動至(124,184), T=0s020
+>移動至(130,188), T=0s040
+>移動至(138,190), T=0s060
+>移動至(148,194), T=0s080
+>移動至(160,200), T=0s100
+>移動至(174,208), T=0s120
+>移動至(190,218), T=0s140
+>移動至(208,230), T=0s160
+>移動至(228,244), T=0s180
+>移動至(250,260), T=0s200
+>左鍵點擊(250,260), 延遲50ms, T=0s250
+>右鍵點擊(260,270), T=0s300
+>雙擊(270,280), T=0s350
+>滾動(0,-120), T=0s400
+
+# 鍵盤、文字輸入與獨立等待
+>按下Ctrl, T=0s450
+>按a, T=0s470
+>放開Ctrl, T=0s490
+>輸入字>editor regression sample, T=0s510
+>延遲250ms, T=0s760
+
+# 影像辨識與條件分支（測試用佔位素材）
+>辨識>EDITOR_TEST_IMAGE, T=1s000
+>if>EDITOR_TEST_IMAGE, T=1s100
+>>#EDITOR_IMAGE_FOUND
+>>>#EDITOR_IMAGE_MISSING
+>等待圖片>EDITOR_TEST_IMAGE, 逾時(2s), T=1s200
+>點擊圖片>EDITOR_TEST_IMAGE, T=1s300
+>辨識任一>EDITOR_TEST_IMAGE|EDITOR_TEST_IMAGE_ALT, T=1s400
+>OCR辨識輸入範圍(100,100,400,300), T=1s500
+>if文字>EDITOR_TEST_TEXT, T=1s600
+>點擊文字>EDITOR_TEST_TEXT, T=1s700
+
+# 變數與迴圈
+>設定變數>editor_test_count, 0, T=2s000
+>變數加1>editor_test_count, T=2s010
+>變數減1>editor_test_count, T=2s020
+>if變數>editor_test_count, >=, 0, T=2s030
+>重複>2次, T=2s040
+>延遲10ms, T=2s050
+>重複結束, T=2s060
+
+# 標籤摺疊區塊
+#bEDITOR_FOLD_BLOCK
+>按F1, T=3s000
+# 此註解與動作可用來測試標籤內容摺疊
+>按F2, T=3s100
+#/EDITOR_FOLD_BLOCK
+>>#EDITOR_FOLD_BLOCK, T=3s200
+
+# 未知或擴充語法必須在未編輯時原樣保留
+>YOLO偵測>EDITOR_TEST_OBJECT, 門檻(0.7), T=4s000
+>自訂擴充命令>保留這行原文, T=4s100

@@ -26,7 +26,7 @@
 
 - **`ui/text_script_editor.py`**：最龐大的 UI 模組。包含了「文字指令編輯器」以及附屬的「圖片圖庫 (ImageGallery)」的全部視覺佈局與事件綁定。
 - **`ui/editor_flowchart.py`**：流程圖生成工具。是編輯器用來繪製視覺化流程圖的擴充模組。
-- **`ui/key_dialog.py`**：彈出的小視窗，專門用來讓使用者按下鍵盤並「捕捉單一按鍵」（例如用來設定快捷鍵）。這與 `recorder` 或 `pynput_hotkey` 完全不衝突，職責僅限於 UI 輸入。
+- **按鍵捕捉對話框**：目前由 `ui/text_script_editor.py` 內的 `KeyCaptureDialog` 提供；舊版獨立模組已移至 `backup/main/ui/key_dialog.py`。
 - **`ui/window_selector.py`**：提供使用者選擇系統視窗的介面。
 - **`ui/about.py`, `version_info_dialog.py`**：關於我們、版本資訊的簡單展示視窗。
 
@@ -82,4 +82,4 @@
 
 > 💡 **安心提示**
 > 經過詳細檢查，目前現役系統中**並沒有**互相衝突的熱鍵捕捉功能。
-> `recorder.py` (用來錄製滑鼠軌跡)、`pynput_hotkey.py` (用來監聽快捷鍵如 F9 啟動) 以及 `key_dialog.py` (UI 小視窗捕捉) 雖然都涉及按鍵輸入，但它們所處的執行環境與目的都完全切開，不會再發生覆蓋問題，您可以高枕無憂。
+> `recorder.py` (用來錄製滑鼠軌跡)、`pynput_hotkey.py` (用來監聽快捷鍵如 F9 啟動) 與編輯器內的 `KeyCaptureDialog` 各自負責不同工作，不會互相取代。

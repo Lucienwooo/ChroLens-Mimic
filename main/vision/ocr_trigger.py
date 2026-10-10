@@ -52,6 +52,7 @@ class OCRTrigger:
                         self.engine_type = None
         elif self.engine_type == 'ddddocr':
             try:
+                import ddddocr
                 # 關閉 ddddocr 的日誌輸出，保持介面整潔
                 self.ocr_instance = ddddocr.DdddOcr(show_ad=False)
             except Exception as e:

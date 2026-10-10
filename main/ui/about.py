@@ -25,7 +25,7 @@ def show_about(parent):
     except Exception as e:
         print('Memory window error:', e)
     about_win.title("關於Mimic")
-    about_win.minsize(450, 680)
+    about_win.minsize(450, 720)
     about_win.resizable(False, False)
     about_win.grab_set()
     parent.update_idletasks()
@@ -47,11 +47,14 @@ def show_about(parent):
     link.pack(anchor="w")
     link.bind("<Button-1>", lambda e: os.startfile("https://discord.gg/72Kbs4WPPn"))
 
-    shopee_label = tb.Label(frm, text="歡迎從下方蝦皮分潤來購買商品，就能免費贊助到我了", wraplength=410, justify="left")
+    shopee_label = tb.Label(frm, text="免費贊助：點擊下方的蝦皮/MOMO分潤連結，購買任何商品或下單自己的購物車，即可贊助到我", wraplength=410, justify="left")
     shopee_label.pack(anchor="w", pady=(8, 2))
     shopee_link = tk.Label(frm, text="點我前往蝦皮分潤連結", font=("Microsoft JhengHei", 10, "underline"), bg=MIMIC_COLORS["background"], fg="#EE4D2D", cursor="hand2")
     shopee_link.pack(anchor="w", pady=(0, 6))
     shopee_link.bind("<Button-1>", lambda e: os.startfile("https://s.shopee.tw/3qLtXtL3XE"))
+    momo_link = tk.Label(frm, text="點我前往MOMO分潤", font=("Microsoft JhengHei", 10, "underline"), bg=MIMIC_COLORS["background"], fg="#E60012", cursor="hand2")
+    momo_link.pack(anchor="w", pady=(0, 6))
+    momo_link.bind("<Button-1>", lambda e: os.startfile("https://s.momoshop.com.tw/s/TtvTDUeB"))
 
     tb.Label(frm, text="By Lucienwooo").pack(anchor="w", pady=(6, 0))
     tb.Label(frm, text="若不嫌棄請我喝飲料\n贊助QRcode(可使用line pay)").pack(anchor="w", pady=(6, 0))

@@ -145,7 +145,7 @@ class WindowSelectorDialog(tb.Toplevel):
         except Exception as e:
             print('Window selector memory error:', e)
 
-        frm = tb.Frame(self, padding=10)
+        frm = tb.Frame(self, padding=1)
         frm.pack(fill="both", expand=True)
 
         # 左側 Treeview 區塊
@@ -171,19 +171,19 @@ class WindowSelectorDialog(tb.Toplevel):
 
         # 右側按鈕區塊
         btn_frame = tb.Frame(frm)
-        btn_frame.pack(fill="y", side="right", padx=(10,0))
+        btn_frame.pack(fill="y", side="right", padx=(1, 0))
 
         self.select_btn = tb.Button(btn_frame, text="確認", bootstyle=SUCCESS, width=14, command=self._on_select)
-        self.select_btn.pack(pady=(8,6), fill="x")
+        self.select_btn.pack(pady=(0, 1), fill="x")
 
         self.refresh_btn = tb.Button(btn_frame, text="重新整理", bootstyle=SECONDARY, width=14, command=self.refresh)
-        self.refresh_btn.pack(pady=6, fill="x")
+        self.refresh_btn.pack(pady=(0, 1), fill="x")
 
         self.clear_btn = tb.Button(btn_frame, text="清除", bootstyle=WARNING, width=14, command=self._on_clear)
-        self.clear_btn.pack(pady=6, fill="x")
+        self.clear_btn.pack(pady=(0, 1), fill="x")
 
         self.cancel_btn = tb.Button(btn_frame, text="取消", bootstyle=SECONDARY, width=14, command=self._on_cancel)
-        self.cancel_btn.pack(pady=(12,6), fill="x")
+        self.cancel_btn.pack(pady=(0, 1), fill="x")
 
         self._items = []
         self._tree_mapping = {} # iid -> (hwnd, title)

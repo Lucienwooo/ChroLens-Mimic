@@ -75,39 +75,52 @@ class VersionInfoDialog(tb.Toplevel):
     
     def _create_ui(self):
         """創建 UI 元件"""
-        # 主框架（減少內邊距）
-        main_frame = tb.Frame(self, padding=15)
+        panel_bg = MIMIC_COLORS.get("panel", MIMIC_COLORS["background"])
+        border_color = "#555b63"
+        main_frame = tk.Frame(
+            self,
+            bg=panel_bg,
+            highlightbackground=border_color,
+            highlightthickness=1,
+            bd=0,
+            padx=8,
+            pady=8,
+        )
         main_frame.pack(fill=BOTH, expand=YES)
         
         # ========== 標題區域 ==========
         title_frame = tb.Frame(main_frame)
-        title_frame.pack(fill=X, pady=(0, 15))
+        title_frame.pack(fill=X, pady=(0, 7))
         
         title_label = tb.Label(
             title_frame,
             text="ChroLens_Mimic",
-            font=("Microsoft JhengHei", 18, "bold"),
+            font=("Microsoft JhengHei", 15, "bold"),
             bootstyle="primary"
         )
         title_label.pack(side=LEFT)
         
         # ========== 版本資訊區域 ==========
-        info_frame = tb.Labelframe(
+        info_frame = tk.Frame(
             main_frame,
-            text="版本資訊",
-            padding=15,
-            bootstyle="info"
+            bg=panel_bg,
+            highlightbackground=border_color,
+            highlightthickness=1,
+            bd=0,
+            padx=9,
+            pady=5,
         )
-        info_frame.pack(fill=X, pady=(0, 15))
+        info_frame.pack(fill=X, pady=(0, 7))
+        tb.Label(info_frame, text="版本資訊", font=("Microsoft JhengHei", 10, "bold")).pack(anchor=W, pady=(0, 1))
         
         # 當前版本
         current_version_frame = tb.Frame(info_frame)
-        current_version_frame.pack(fill=X, pady=5)
+        current_version_frame.pack(fill=X, pady=2)
         
         tb.Label(
             current_version_frame,
             text="目前版本：",
-            font=("Microsoft JhengHei", 11),
+            font=("Microsoft JhengHei", 10),
             width=12,
             anchor=W
         ).pack(side=LEFT)
@@ -115,18 +128,18 @@ class VersionInfoDialog(tb.Toplevel):
         tb.Label(
             current_version_frame,
             text=f"v{self.current_version}",
-            font=("Microsoft JhengHei", 11, "bold"),
+            font=("Microsoft JhengHei", 10, "bold"),
             bootstyle="info"
         ).pack(side=LEFT)
         
         # 最新版本（稍後更新）
         latest_version_frame = tb.Frame(info_frame)
-        latest_version_frame.pack(fill=X, pady=5)
+        latest_version_frame.pack(fill=X, pady=2)
         
         tb.Label(
             latest_version_frame,
             text="最新版本：",
-            font=("Microsoft JhengHei", 11),
+            font=("Microsoft JhengHei", 10),
             width=12,
             anchor=W
         ).pack(side=LEFT)
@@ -134,19 +147,19 @@ class VersionInfoDialog(tb.Toplevel):
         self.latest_version_label = tb.Label(
             latest_version_frame,
             text="檢查中...",
-            font=("Microsoft JhengHei", 11),
+            font=("Microsoft JhengHei", 10),
             bootstyle="secondary"
         )
         self.latest_version_label.pack(side=LEFT)
         
         # 更新狀態
         status_frame = tb.Frame(info_frame)
-        status_frame.pack(fill=X, pady=5)
+        status_frame.pack(fill=X, pady=2)
         
         tb.Label(
             status_frame,
             text="更新狀態：",
-            font=("Microsoft JhengHei", 11),
+            font=("Microsoft JhengHei", 10),
             width=12,
             anchor=W
         ).pack(side=LEFT)
@@ -154,19 +167,23 @@ class VersionInfoDialog(tb.Toplevel):
         self.update_status_label = tb.Label(
             status_frame,
             text="正在檢查更新...",
-            font=("Microsoft JhengHei", 11),
+            font=("Microsoft JhengHei", 10),
             bootstyle="secondary"
         )
         self.update_status_label.pack(side=LEFT)
         
         # ========== 更新說明區域 ==========
-        update_notes_frame = tb.Labelframe(
+        update_notes_frame = tk.Frame(
             main_frame,
-            text="更新說明",
-            padding=15,
-            bootstyle="success"
+            bg=panel_bg,
+            highlightbackground=border_color,
+            highlightthickness=1,
+            bd=0,
+            padx=9,
+            pady=5,
         )
-        update_notes_frame.pack(fill=BOTH, expand=YES, pady=(0, 10))
+        update_notes_frame.pack(fill=BOTH, expand=YES, pady=(0, 7))
+        tb.Label(update_notes_frame, text="更新說明", font=("Microsoft JhengHei", 10, "bold")).pack(anchor=W, pady=(0, 3))
         
         # 更新說明文字框
         self.update_notes_text = scrolledtext.ScrolledText(
@@ -179,18 +196,25 @@ class VersionInfoDialog(tb.Toplevel):
             insertbackground=MIMIC_COLORS["foreground"],
             relief="flat",
             borderwidth=0,
+            highlightthickness=1,
+            highlightbackground=border_color,
+            highlightcolor="#777d85",
         )
         self.update_notes_text.pack(fill=BOTH, expand=YES)
         self.update_notes_text.insert("1.0", "檢查中...")
         self.update_notes_text.config(state=tk.DISABLED)
         
         # ========== 進度區域（初始隱藏）==========
-        self.progress_frame = tb.Labelframe(
+        self.progress_frame = tk.Frame(
             main_frame,
-            text="更新進度",
-            padding=10,
-            bootstyle="info"
+            bg=panel_bg,
+            highlightbackground=border_color,
+            highlightthickness=1,
+            bd=0,
+            padx=9,
+            pady=5,
         )
+        tb.Label(self.progress_frame, text="更新進度", font=("Microsoft JhengHei", 10, "bold")).pack(anchor=W, pady=(0, 3))
         # 不要立即 pack，等需要時再顯示
         
         self.progress_label = tb.Label(
@@ -218,13 +242,13 @@ class VersionInfoDialog(tb.Toplevel):
         
         # ========== 按鈕區域 ==========
         button_frame = tb.Frame(main_frame)
-        button_frame.pack(fill=X, pady=(10, 0))
+        button_frame.pack(fill=X, pady=(6, 0))
         
         # 更新按鈕（初始禁用）
         self.update_btn = tb.Button(
             button_frame,
             text="立即更新",
-            bootstyle="success",
+            bootstyle="success-outline",
             width=15,
             command=self._start_update,
             state=DISABLED
@@ -244,7 +268,7 @@ class VersionInfoDialog(tb.Toplevel):
         close_btn = tb.Button(
             button_frame,
             text="關閉",
-            bootstyle="secondary",
+            bootstyle="secondary-outline",
             width=15,
             command=self.destroy
         )
@@ -276,8 +300,19 @@ class VersionInfoDialog(tb.Toplevel):
             self.after(0, lambda: self.progress_label.config(text="階段 1/3: 下載更新檔案"))
             self.after(0, lambda: self.progress_detail_label.config(text="正在連接伺服器..."))
             
+            progress_state = {'time': time.monotonic(), 'downloaded': 0}
+            progress_lock = threading.Lock()
+
             def progress_callback(downloaded, total):
                 if total > 0:
+                    now = time.monotonic()
+                    with progress_lock:
+                        elapsed = now - progress_state['time']
+                        if elapsed < 0.5 and downloaded < total:
+                            return
+                        speed = max(0, downloaded - progress_state['downloaded']) / max(elapsed, 0.001)
+                        progress_state.update(time=now, downloaded=downloaded)
+
                     # 下載佔總進度的 40%
                     download_percent = (downloaded / total) * 40
                     self.after(0, lambda p=download_percent: self.progress_bar.config(value=p))
@@ -285,15 +320,19 @@ class VersionInfoDialog(tb.Toplevel):
                     # 格式化檔案大小
                     downloaded_mb = downloaded / (1024 * 1024)
                     total_mb = total / (1024 * 1024)
+                    speed_text = f'{speed / (1024 * 1024):.2f} MB/s' if speed >= 1024 * 1024 else f'{speed / 1024:.1f} KB/s'
                     
                     self.after(0, lambda d=downloaded_mb, t=total_mb: 
                               self.progress_detail_label.config(
                                   text=f"已下載: {d:.2f}MB / {t:.2f}MB ({(d/t)*100:.1f}%)"
                               ))
+                    self.after(0, lambda s=speed_text: self.progress_label.config(text=f'階段 1/3: 下載更新檔案 · {s}'))
             
             zip_path = self.version_manager.download_update(
                 self.update_info['download_url'],
-                progress_callback
+                progress_callback,
+                expected_size=self.update_info.get('download_size'),
+                expected_digest=self.update_info.get('download_digest'),
             )
             
             if not zip_path:

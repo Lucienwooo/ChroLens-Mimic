@@ -40,6 +40,7 @@ pip install keyboard
 pip install mouse
 pip install pynput
 pip install pywin32
+pip install psutil
 pip install pillow
 pip install pystray
 pip install opencv-python
@@ -47,6 +48,10 @@ pip install numpy
 pip install mss
 pip install pyglet
 pip install packaging
+pip install cnocr
+pip install "rapidocr<3.10"
+pip install onnxruntime
+pip install ddddocr pytesseract
 
 :: pywin32 需要額外的後安裝步驟
 echo.
@@ -62,6 +67,7 @@ python -c "import keyboard; print('[✓] keyboard')"
 python -c "import mouse; print('[✓] mouse')"
 python -c "import pynput; print('[✓] pynput')"
 python -c "import win32api; print('[✓] pywin32 (win32api)')"
+python -c "import psutil; print('[✓] psutil')"
 python -c "import PIL; print('[✓] pillow (PIL)')"
 python -c "import pystray; print('[✓] pystray')"
 python -c "import cv2; print('[✓] opencv-python (cv2)')"
@@ -69,6 +75,10 @@ python -c "import numpy; print('[✓] numpy')"
 python -c "import mss; print('[✓] mss')"
 python -c "import pyglet; print('[✓] pyglet')"
 python -c "import packaging; print('[✓] packaging')"
+python -c "import cnocr; print('[✓] cnocr')"
+python -c "import onnxruntime; print('[✓] onnxruntime')"
+python -c "import ddddocr; print('[✓] ddddocr')"
+python -c "import pytesseract; print('[✓] pytesseract')"
 
 echo.
 echo ═══════════════════════════════════════════════════════════════

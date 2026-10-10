@@ -9,6 +9,9 @@
 import os
 import sys
 import json
+import concurrent.futures
+import hashlib
+import re
 import urllib.request
 import urllib.error
 import zipfile
@@ -23,6 +26,10 @@ from packaging import version as pkg_version
 
 class VersionManager:
     """版本管理器"""
+
+    DOWNLOAD_WORKERS = 4
+    DOWNLOAD_CHUNK_SIZE = 8 * 1024 * 1024
+    DOWNLOAD_READ_SIZE = 256 * 1024
     
     # GitHub 資訊
     GITHUB_REPO = "Lucienwooo/ChroLens-Mimic"
@@ -80,19 +87,21 @@ class VersionManager:
             # 比較版本
             if self._is_newer_version(latest_version, self.current_version):
                 # 尋找下載連結（找 .zip 檔案）
-                download_url = None
+                download_asset = None
                 for asset in data.get('assets', []):
                     if asset['name'].endswith('.zip'):
-                        download_url = asset['browser_download_url']
+                        download_asset = asset
                         break
                 
-                if not download_url:
+                if not download_asset:
                     self.log("找不到下載連結")
                     return None
                 
                 update_info = {
                     'version': latest_version,
-                    'download_url': download_url,
+                    'download_url': download_asset['browser_download_url'],
+                    'download_size': download_asset.get('size'),
+                    'download_digest': download_asset.get('digest'),
                     'release_notes': data.get('body', '無更新說明'),
                     'published_at': data.get('published_at', ''),
                     'html_url': data.get('html_url', '')
@@ -122,28 +131,157 @@ class VersionManager:
             # 簡單的字串比較作為備援
             return latest > current
     
-    def download_update(self, download_url: str, progress_callback: Optional[Callable] = None) -> Optional[str]:
+    def download_update(
+        self,
+        download_url: str,
+        progress_callback: Optional[Callable] = None,
+        expected_size: Optional[int] = None,
+        expected_digest: Optional[str] = None,
+    ) -> Optional[str]:
         """下載更新檔案"""
+        temp_dir = None
         try:
             self.log(f"開始下載: {download_url}")
-            
-            # 創建臨時目錄
             temp_dir = tempfile.mkdtemp(prefix='chrolens_update_')
             zip_path = os.path.join(temp_dir, 'update.zip')
-            
-            # 下載檔案
-            def reporthook(block_num, block_size, total_size):
-                if progress_callback:
-                    downloaded = block_num * block_size
-                    progress_callback(downloaded, total_size)
-            
-            urllib.request.urlretrieve(download_url, zip_path, reporthook)
-            
+
+            request_headers = {'User-Agent': 'ChroLens-Mimic-Updater', 'Accept-Encoding': 'identity'}
+            range_supported = False
+            total_size = int(expected_size) if expected_size else 0
+            probe = urllib.request.Request(
+                download_url,
+                headers={**request_headers, 'Range': 'bytes=0-0'},
+            )
+            try:
+                with urllib.request.urlopen(probe, timeout=30) as response:
+                    content_range = response.headers.get('Content-Range', '')
+                    match = re.fullmatch(r'bytes 0-0/(\d+)', content_range)
+                    range_supported = response.status == 206 and bool(match)
+                    if match:
+                        response_size = int(match.group(1))
+                        if total_size and total_size != response_size:
+                            raise ValueError(
+                                f'更新檔大小不符：GitHub API={total_size}，伺服器={response_size}'
+                            )
+                        total_size = response_size
+                    elif not total_size:
+                        total_size = int(response.headers.get('Content-Length') or 0)
+            except ValueError:
+                raise
+            except Exception as probe_error:
+                self.log(f'Range 探測失敗，改用一般下載：{probe_error}')
+
+            downloaded = 0
+            if progress_callback:
+                progress_callback(0, total_size)
+
+            if range_supported and total_size > 0:
+                ranges = [
+                    (start, min(start + self.DOWNLOAD_CHUNK_SIZE, total_size) - 1)
+                    for start in range(0, total_size, self.DOWNLOAD_CHUNK_SIZE)
+                ]
+                range_progress = [0] * len(ranges)
+                progress_lock = threading.Lock()
+                file_lock = threading.Lock()
+
+                with open(zip_path, 'wb') as output_file:
+                    output_file.truncate(total_size)
+
+                    def download_range(index, byte_range):
+                        start, end = byte_range
+                        for attempt in range(3):
+                            received = 0
+                            try:
+                                request = urllib.request.Request(
+                                    download_url,
+                                    headers={
+                                        **request_headers,
+                                        'Range': f'bytes={start}-{end}',
+                                    },
+                                )
+                                with urllib.request.urlopen(request, timeout=60) as response:
+                                    expected_range = f'bytes {start}-{end}/{total_size}'
+                                    if response.status != 206 or response.headers.get('Content-Range') != expected_range:
+                                        raise ValueError('更新伺服器未回傳預期的分段資料。')
+                                    position = start
+                                    while True:
+                                        block = response.read(self.DOWNLOAD_READ_SIZE)
+                                        if not block:
+                                            break
+                                        if position + len(block) > end + 1:
+                                            raise ValueError('更新伺服器回傳超出要求範圍的資料。')
+                                        with file_lock:
+                                            output_file.seek(position)
+                                            output_file.write(block)
+                                        position += len(block)
+                                        received += len(block)
+                                        with progress_lock:
+                                            range_progress[index] = received
+                                            current_total = sum(range_progress)
+                                        if progress_callback:
+                                            progress_callback(current_total, total_size)
+                                    if position != end + 1:
+                                        raise IOError('更新分段內容不完整。')
+                                return
+                            except Exception:
+                                with progress_lock:
+                                    range_progress[index] = 0
+                                    current_total = sum(range_progress)
+                                if progress_callback:
+                                    progress_callback(current_total, total_size)
+                                if attempt == 2:
+                                    raise
+                                time.sleep(2 ** attempt)
+
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=self.DOWNLOAD_WORKERS) as executor:
+                        futures = [
+                            executor.submit(download_range, index, byte_range)
+                            for index, byte_range in enumerate(ranges)
+                        ]
+                        for future in concurrent.futures.as_completed(futures):
+                            future.result()
+                downloaded = total_size
+            else:
+                request = urllib.request.Request(download_url, headers=request_headers)
+                with urllib.request.urlopen(request, timeout=60) as response, open(zip_path, 'wb') as output_file:
+                    response_size = int(response.headers.get('Content-Length') or 0)
+                    if total_size and response_size and total_size != response_size:
+                        raise ValueError(
+                            f'更新檔大小不符：預期 {total_size} bytes，伺服器回報 {response_size} bytes'
+                        )
+                    total_size = total_size or response_size
+                    while True:
+                        block = response.read(self.DOWNLOAD_READ_SIZE)
+                        if not block:
+                            break
+                        output_file.write(block)
+                        downloaded += len(block)
+                        if progress_callback:
+                            progress_callback(downloaded, total_size)
+
+            if total_size and downloaded != total_size:
+                raise ValueError(f'更新檔下載不完整：{downloaded}/{total_size} bytes')
+
+            digest = (expected_digest or '').strip()
+            if digest:
+                algorithm, separator, expected_hash = digest.partition(':')
+                if not separator or algorithm.lower() != 'sha256':
+                    raise ValueError(f'不支援的更新檔雜湊格式：{digest}')
+                hasher = hashlib.sha256()
+                with open(zip_path, 'rb') as downloaded_file:
+                    for block in iter(lambda: downloaded_file.read(1024 * 1024), b''):
+                        hasher.update(block)
+                if hasher.hexdigest().lower() != expected_hash.lower():
+                    raise ValueError('更新檔 SHA-256 驗證失敗，已拒絕安裝。')
+            if progress_callback:
+                progress_callback(downloaded, total_size)
+
             self.log(f"下載完成: {zip_path}")
             return zip_path
-            
         except Exception as e:
             self.log(f"下載失敗: {e}")
+            if temp_dir:
+                shutil.rmtree(temp_dir, ignore_errors=True)
             return None
     
     def extract_update(self, zip_path: str) -> Optional[str]:

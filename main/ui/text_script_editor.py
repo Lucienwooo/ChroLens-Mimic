@@ -19,6 +19,7 @@ from utils.db_manager import GalleryDBManager
 import re
 import sys
 import time
+from urllib.parse import quote, unquote
 from typing import List, Dict, Any, Tuple
 from PIL import Image, ImageGrab, ImageTk
 
@@ -273,7 +274,7 @@ PCB_COLORS = {
     "border": "#30363d",    # 邊框顏色
 }
 
-PCB_LINE_WIDTH = 3
+PCB_LINE_WIDTH = 1
 PCB_GRID_SIZE = 10
 PCB_GRAY_COLOR = "#30363d"
 PCB_CORNER_RADIUS = 12  # 圓角半徑
@@ -798,6 +799,9 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         if self.script_path:
             script_dir = os.path.dirname(self.script_path)
             return os.path.join(script_dir, "images")
+        parent_script_dir = getattr(self.parent, "script_dir", None)
+        if parent_script_dir:
+            return os.path.join(parent_script_dir, "images")
         return os.path.join(os.getcwd(), "scripts", "images")
     
     def _get_modules_dir(self):
@@ -883,7 +887,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         
         # 頂部工具列
         toolbar = tk.Frame(self, bg=MIMIC_COLORS["background"], height=50)
-        toolbar.pack(fill="x", padx=5, pady=5)
+        toolbar.pack(fill="x", padx=1, pady=(0, 1))
         
         # 腳本選單區域（不顯示"腳本:"文字）
         # 下拉選單
@@ -897,7 +901,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             font=font_tuple(9),
             style='Editor.TCombobox'
         )
-        self.script_combo.pack(side="left", padx=5, pady=2)
+        self.script_combo.pack(side="left", padx=(0, 1), pady=0)
         self.script_combo.bind("<<ComboboxSelected>>", self._on_script_selected)
         self.script_combo.bind("<Button-1>", self._on_combo_click)
         
@@ -908,7 +912,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             ("查看圖庫", self._open_image_gallery, MIMIC_COLORS["info"])
         ]
         for text, cmd, color in buttons:
-            tk.Button(toolbar, text=text, command=cmd, bg=color, fg="white", font=font_tuple(9), padx=15, pady=5).pack(side="left", padx=5)
+            tk.Button(toolbar, text=text, command=cmd, bg=color, fg="white", font=font_tuple(9), padx=15, pady=5).pack(side="left", padx=(0, 1))
         
         # 新增：指令說明按鈕（靠右對齊）
         tk.Button(
@@ -920,11 +924,11 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             font=font_tuple(9), 
             padx=15, 
             pady=5
-        ).pack(side="right", padx=5)
+        ).pack(side="right", padx=(1, 0))
         
         # 主編輯區 - 使用 2x2 Grid 佈局
         main_frame = tk.Frame(self, bg=MIMIC_COLORS["background"])
-        main_frame.pack(fill="both", expand=True, padx=10, pady=5)
+        main_frame.pack(fill="both", expand=True, padx=1, pady=(0, 1))
         
         main_frame.columnconfigure(0, weight=0, minsize=450) # 左側固定寬度
         main_frame.columnconfigure(1, weight=1)              # 右側自動延展
@@ -933,12 +937,12 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         
         # ==================== 左上: 快速指令按鈕區 ====================
         left_frame = tk.Frame(main_frame, bg=MIMIC_COLORS["panel"], relief="groove", bd=2)
-        left_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 5), pady=(0, 5))
+        left_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 1))
         self._create_command_buttons_in_frame(left_frame)
         
         # ==================== 左下: 自訂模組管理 ====================
         left_bottom_frame = tk.Frame(main_frame, bg=MIMIC_COLORS["panel"], relief="groove", bd=2)
-        left_bottom_frame.grid(row=1, column=0, sticky="nsew", padx=(0, 5), pady=(5, 0))
+        left_bottom_frame.grid(row=1, column=0, sticky="nsew", padx=(0, 1), pady=(1, 0))
         left_bottom_frame.pack_propagate(False)
         
         tk.Label(
@@ -947,11 +951,11 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             font=font_tuple(10),
             bg=MIMIC_COLORS["panel"],
             fg=MIMIC_COLORS["foreground"]
-        ).pack(anchor="w", padx=10, pady=5)
+        ).pack(anchor="w", padx=1, pady=(0, 1))
         
         # 按鈕列
         module_btn_frame = tk.Frame(left_bottom_frame, bg=MIMIC_COLORS["panel"])
-        module_btn_frame.pack(fill="x", padx=10, pady=5)
+        module_btn_frame.pack(fill="x", padx=1, pady=(0, 1))
         
         tk.Button(
             module_btn_frame,
@@ -962,7 +966,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             font=font_tuple(9),
             padx=10,
             pady=3
-        ).pack(side="left", padx=2)
+        ).pack(side="left", padx=(0, 1))
         
         tk.Button(
             module_btn_frame,
@@ -973,7 +977,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             font=font_tuple(9),
             padx=10,
             pady=3
-        ).pack(side="left", padx=2)
+        ).pack(side="left", padx=(0, 1))
         
         tk.Button(
             module_btn_frame,
@@ -984,11 +988,11 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             font=font_tuple(9),
             padx=10,
             pady=3
-        ).pack(side="left", padx=2)
+        ).pack(side="left", padx=(0, 1))
         
         # 模組列表
         module_list_frame = tk.Frame(left_bottom_frame, bg=MIMIC_COLORS["panel"])
-        module_list_frame.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+        module_list_frame.pack(fill="both", expand=True, padx=1, pady=(0, 1))
         
         tk.Label(
             module_list_frame,
@@ -996,7 +1000,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             font=font_tuple(9),
             bg=MIMIC_COLORS["panel"],
             fg=MIMIC_COLORS["foreground"]
-        ).pack(anchor="w", pady=(0, 5))
+        ).pack(anchor="w", pady=(0, 1))
         
         list_container = tk.Frame(module_list_frame)
         list_container.pack(fill="both", expand=True)
@@ -1033,17 +1037,17 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         self._load_modules_inline()
         
         # ==================== 右上: 文字編輯器 ====================
-        right_frame = tk.Frame(main_frame, bg=MIMIC_COLORS["panel"], relief="groove", bd=2)
-        right_frame.grid(row=0, column=1, sticky="nsew", padx=(5, 0), pady=(0, 5))
+        right_frame = tk.Frame(main_frame, bg=MIMIC_COLORS["panel"], relief="solid", bd=1, highlightthickness=1, highlightbackground="#55575a")
+        right_frame.grid(row=0, column=1, sticky="nsew")
         
         # 新增：摺疊軌跡顯示勾選框和圖形模式開關
         trajectory_control = tk.Frame(right_frame, bg=MIMIC_COLORS["panel"])
-        trajectory_control.pack(fill="x", pady=(0, 5))
+        trajectory_control.pack(fill="x", pady=(0, 1))
         
-        self.simplify_display_var = tk.BooleanVar(value=True)
-        simplify_check = tk.Checkbutton(
+        self.simplify_display_var = tk.BooleanVar(value=False)
+        self.simplify_check = tk.Checkbutton(
             trajectory_control,
-            text="摺疊軌跡顯示",
+            text="摺疊滑鼠軌跡",
             variable=self.simplify_display_var,
             command=self._toggle_trajectory_display,
             font=font_tuple(9),
@@ -1054,7 +1058,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             selectcolor=MIMIC_COLORS["primary"],
             highlightthickness=0,
         )
-        simplify_check.pack(side="left", padx=5)
+        self.simplify_check.pack(side="left", padx=(0, 1))
         
         # 圖形模式開關 (新的 Workflow 流程圖)
         # 圖形模式開關 (新的 Workflow 流程圖)
@@ -1072,7 +1076,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             selectcolor=MIMIC_COLORS["primary"],
             highlightthickness=0,
         )
-        workflow_mode_check.pack(side="left", padx=15)
+        workflow_mode_check.pack(side="left", padx=(0, 1))
         
         # 網格模式開關
         self.grid_mode_var = tk.BooleanVar(value=False)
@@ -1090,11 +1094,11 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             selectcolor=MIMIC_COLORS["primary"],
             highlightthickness=0,
         )
-        grid_mode_check.pack(side="left", padx=15)
+        grid_mode_check.pack(side="left", padx=(0, 1))
 
         # ENG mode
         self.eng_mode_var = tk.BooleanVar(value=False)
-        eng_mode_check = tk.Checkbutton(
+        self.eng_mode_check = tk.Checkbutton(
             trajectory_control,
             text="ENG mode",
             variable=self.eng_mode_var,
@@ -1107,7 +1111,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             selectcolor=MIMIC_COLORS["primary"],
             highlightthickness=0,
         )
-        eng_mode_check.pack(side="left", padx=15)
+        self.eng_mode_check.pack(side="left", padx=(0, 1))
         
         # 使用 LINE Seed 字體
         editor_font = ("LINE Seed TW", 10) if LINE_SEED_FONT_LOADED else font_tuple(10, monospace=True)
@@ -1122,8 +1126,13 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             font=editor_font,
             wrap="none",
             bg="#1e1e1e",           # VS Code 深色背景
-            fg="#d4d4d4",           # VS Code 淺灰色（非指令文字）
+            fg="#c2c2c2",           # 柔和灰色（非指令文字）
             insertbackground="white",
+            relief="solid",
+            bd=1,
+            highlightthickness=1,
+            highlightbackground="#55575a",
+            highlightcolor="#686b70",
             selectbackground="#264f78",  # VS Code 選取背景色
             selectforeground="white",
             undo=True,
@@ -1139,14 +1148,14 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         )
         
         # 建立網格編輯器容器（初始隱藏）
-        self.grid_frame = tk.Frame(self.editor_container, bg="#252526")
+        self.grid_frame = tk.Frame(self.editor_container, bg="#1e1e1e")
         
         # 網格 Canvas 與滾動條，實現滾動功能
-        self.grid_canvas = tk.Canvas(self.grid_frame, bg="#252526", highlightthickness=0)
+        self.grid_canvas = tk.Canvas(self.grid_frame, bg="#1e1e1e", highlightthickness=0)
         self.grid_scrollbar = ttk.Scrollbar(self.grid_frame, orient="vertical", command=self.grid_canvas.yview, style="Mimic.Vertical.TScrollbar")
         
         # 網格內部容器，放置每一列
-        self.grid_inner = tk.Frame(self.grid_canvas, bg="#252526")
+        self.grid_inner = tk.Frame(self.grid_canvas, bg="#1e1e1e")
         
         # 建立 Canvas 視窗，綁定內部 Frame
         self.grid_canvas_window = self.grid_canvas.create_window((0, 0), window=self.grid_inner, anchor="nw")
@@ -1164,9 +1173,22 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         # pack 排版
         self.grid_scrollbar.pack(side="right", fill="y")
         self.grid_canvas.pack(side="left", fill="both", expand=True)
+        self.grid_loading_overlay = tk.Frame(self.grid_frame, bg="#1e1e1e")
+        tk.Label(
+            self.grid_loading_overlay,
+            text="正在載入動作...",
+            bg="#1e1e1e",
+            fg=MIMIC_COLORS["foreground"],
+            font=font_tuple(10),
+        ).pack(expand=True)
         
         # 儲存每一列資料的列表
         self.grid_rows = []
+        self._grid_load_generation = 0
+        self._grid_load_after_id = None
+        self._grid_load_specs = []
+        self._grid_load_index = 0
+        self._grid_loading = False
         
         # 綁定 Ctrl+A 全選功能
         self.text_editor.bind("<Control-a>", self._select_all_text)
@@ -1245,9 +1267,9 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         self.workflow_canvas.bind("<MouseWheel>", self._on_workflow_zoom)
         
         # 設定語法高亮標籤 (VS Code Dark+ 配色方案)
-        self.text_editor.tag_config("syntax_symbol", foreground="#d4d4d4")      # 淺灰色 - 符號（,、>等）
+        self.text_editor.tag_config("syntax_symbol", foreground="#b8b8b8")      # 柔和灰色 - 符號（,、>等）
         self.text_editor.tag_config("syntax_time", foreground="#ce9178")        # 橘色 - 時間參數
-        self.text_editor.tag_config("syntax_wait", foreground="#FFFF00")        # 亮黃色 - 等待關鍵字
+        self.text_editor.tag_config("syntax_wait", foreground="#d7ba7d")        # 柔和黃色 - 等待關鍵字
         self.text_editor.tag_config("syntax_label", foreground="#4ec9b0")       # 青綠色 - 標籤
         self.text_editor.tag_config("syntax_keyboard", foreground="#9cdcfe")    # 淺藍色 - 鍵盤操作
         self.text_editor.tag_config("syntax_key_ctrl", foreground="#569cd6")
@@ -1262,22 +1284,25 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         self.text_editor.tag_config("syntax_delay", foreground="#dcdcaa")       # 淺黃色 - 延遲控制
         self.text_editor.tag_config("syntax_flow", foreground="#c586c0")        # 紫色 - 流程控制
         self.text_editor.tag_config("syntax_picname", foreground="#ce9178")     # 橘色 - 圖片名稱
-        self.text_editor.tag_config("syntax_comment", foreground="#39FF14")
-        self.text_editor.tag_config("syntax_comment_inline", foreground="#39FF14")     # 綠色 - 註解
+        self.text_editor.tag_config("syntax_comment", foreground="#7fb069")
+        self.text_editor.tag_config("syntax_comment_inline", foreground="#7fb069")     # 綠色 - 註解
         self.text_editor.tag_config("syntax_module_ref", foreground="#ffd700", font=font_tuple(10, "bold"))  # 金色 - 模組引用
         
         # 新增：軌跡摺疊相關標籤和配置
-        self.text_editor.tag_config("trajectory_summary", foreground="#00BFFF", font=font_tuple(10, "bold"))
-        self.text_editor.tag_config("trajectory_hidden", elide=True)  # elide=True 會隱藏文字
-        self.text_editor.tag_config("trajectory_clickable", foreground="#00BFFF", underline=1)
+        self.text_editor.tag_config("trajectory_hidden", elide=True)
+        self.text_editor.tag_config("trajectory_endpoint", foreground="#4ec9b0")
         
         #  新增：標籤範圍摺疊相關標籤和配置
         self.text_editor.tag_config("label_foldable", foreground="#4ec9b0", font=font_tuple(10, "bold"), underline=1)
-        self.text_editor.tag_config("label_end", foreground="#6a9955", font=font_tuple(9))  # 標籤結束標記
+        self.text_editor.tag_config("label_end", foreground="#587c50", font=font_tuple(9))  # 標籤結束標記
         self.text_editor.tag_config("label_content_hidden", elide=True)  # 隱藏標籤內容
         
         # 追蹤摺疊狀態 {行號: 是否已摺疊}
         self.trajectory_fold_state = {}
+        self._trajectory_ranges = {}
+        self._trajectory_marker_widgets = {}
+        self._trajectory_marker_counter = 0
+        self._trajectory_source_text = ""
         self.label_fold_state = {}  # 標籤摺疊狀態 {標籤名: 是否已摺疊}
         
         # 綁定內容變更事件以觸發語法高亮
@@ -1291,12 +1316,12 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         
         # ==================== 右下: 模組內容 ====================
         module_frame = tk.Frame(main_frame, bg=MIMIC_COLORS["panel"], relief="groove", bd=2)
-        module_frame.grid(row=1, column=1, sticky="nsew", padx=(5, 0), pady=(5, 0))
+        module_frame.grid(row=1, column=1, sticky="nsew", pady=(1, 0))
         module_frame.pack_propagate(False)
         
         # 模組標題與按鈕區
         mod_top_frame = tk.Frame(module_frame, bg=MIMIC_COLORS["panel"])
-        mod_top_frame.pack(fill="x", padx=5, pady=5)
+        mod_top_frame.pack(fill="x", padx=1, pady=(0, 1))
         
         tk.Label(
             mod_top_frame,
@@ -1330,7 +1355,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             undo=True,
             maxundo=-1
         )
-        self.module_preview.pack(fill="both", expand=True, padx=5, pady=5)
+        self.module_preview.pack(fill="both", expand=True, padx=1, pady=(0, 1))
         self.module_preview.vbar.configure(
             bg=MIMIC_COLORS["input"],
             troughcolor=MIMIC_COLORS["background"],
@@ -1475,12 +1500,12 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             line_start = self.text_editor.index(f"{index} linestart")
             line_end = self.text_editor.index(f"{index} lineend")
             line_text = self.text_editor.get(line_start, line_end)
-            
-            # 檢查是否點擊了軌跡摘要行
-            if line_text.startswith("# [軌跡]"):
-                line_num = int(index.split('.')[0])
-                self._toggle_trajectory_fold(line_num)
-                return "break"  # 阻止預設行為
+
+            line_num = int(index.split('.')[0])
+            for start_line, end_line in self._trajectory_ranges.items():
+                if line_num in (start_line, end_line):
+                    self._toggle_trajectory_fold(start_line)
+                    return "break"
             
             # 檢查是否點擊了標籤範圍
             if line_text.startswith("#b"):
@@ -1497,66 +1522,112 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         return "break"  # 阻止 ttkbootstrap 的預設處理
     
     def _toggle_trajectory_fold(self, summary_line):
-        """切換指定軌跡的摺疊狀態"""
+        """切換單段連續滑鼠移動的顯示狀態，不改寫指令文字。"""
+        if summary_line not in self._trajectory_ranges:
+            return
+        self._set_trajectory_fold(summary_line, not self.trajectory_fold_state.get(summary_line, False))
+
+    def _set_trajectory_fold(self, start_line, folded):
+        end_line = self._trajectory_ranges.get(start_line)
+        if not end_line:
+            return
+        self._remove_trajectory_markers(start_line)
+        self.text_editor.tag_remove("trajectory_hidden", f"{start_line + 1}.0", f"{end_line}.0")
+        self.text_editor.tag_remove("trajectory_endpoint", f"{start_line}.0", f"{end_line}.end")
+        self.trajectory_fold_state[start_line] = folded
+        if not folded:
+            return
+
+        self.text_editor.tag_add("trajectory_hidden", f"{start_line + 1}.0", f"{end_line}.0")
+        self.text_editor.tag_add("trajectory_endpoint", f"{start_line}.0", f"{start_line}.end")
+        self.text_editor.tag_add("trajectory_endpoint", f"{end_line}.0", f"{end_line}.end")
+        for line_num, marker_text in ((start_line, "↓"), (end_line, "↑")):
+            marker = tk.Label(
+                self.text_editor,
+                text=marker_text,
+                bg="#1e1e1e",
+                fg="#4ec9b0",
+                font=font_tuple(9, "bold"),
+                cursor="hand2",
+                padx=3,
+            )
+            marker.bind("<Button-1>", lambda event, line=start_line: self._toggle_trajectory_fold(line))
+            mark_name = f"trajectory_fold_marker_{self._trajectory_marker_counter}"
+            self._trajectory_marker_counter += 1
+            self.text_editor.mark_set(mark_name, f"{line_num}.end")
+            self.text_editor.mark_gravity(mark_name, tk.LEFT)
+            self.text_editor.window_create(mark_name, window=marker, padx=4, align="baseline")
+            self._trajectory_marker_widgets.setdefault(start_line, []).append((mark_name, marker))
+
+    def _remove_trajectory_markers(self, start_line=None):
+        if start_line is None:
+            start_lines = list(self._trajectory_marker_widgets)
+        else:
+            start_lines = [start_line]
+        for line in start_lines:
+            for mark_name, marker in self._trajectory_marker_widgets.pop(line, []):
+                try:
+                    marker_index = self.text_editor.index(mark_name)
+                    self.text_editor.delete(marker_index, f"{marker_index}+1c")
+                    self.text_editor.mark_unset(mark_name)
+                except tk.TclError:
+                    pass
+                if marker.winfo_exists():
+                    marker.destroy()
+
+    def _refresh_trajectory_display(self, fold_all=None):
+        self._remove_trajectory_markers()
+        self.text_editor.tag_remove("trajectory_hidden", "1.0", "end")
+        self.text_editor.tag_remove("trajectory_endpoint", "1.0", "end")
+        lines = self.text_editor.get("1.0", "end-1c").splitlines()
         try:
-            # 找到對應的軌跡區塊
-            start_line = summary_line + 1
-            end_line = None
-            
-            # 搜尋軌跡結束標記
-            total_lines = int(self.text_editor.index('end-1c').split('.')[0])
-            for i in range(start_line, total_lines + 1):
-                line_text = self.text_editor.get(f"{i}.0", f"{i}.0 lineend")
-                if line_text.strip() == "# [軌跡結束]":
-                    end_line = i
-                    break
-            
-            if not end_line:
-                return  # 找不到結束標記
-            
-            # 切換摺疊狀態
-            is_folded = self.trajectory_fold_state.get(summary_line, False)
-            
-            if is_folded:
-                # 展開：移除 elide 標籤
-                self.text_editor.tag_remove("trajectory_hidden", f"{start_line}.0", f"{end_line + 1}.0")
-                # 更新摘要文字為 [收合]
-                self._update_trajectory_summary_text(summary_line, "[收合]")
-                self.trajectory_fold_state[summary_line] = False
-                #  展開後重新套用語法高亮
-                self._apply_syntax_highlighting()
-            else:
-                # 收合：添加 elide 標籤
-                self.text_editor.tag_add("trajectory_hidden", f"{start_line}.0", f"{end_line + 1}.0")
-                # 更新摘要文字為 [展開]
-                self._update_trajectory_summary_text(summary_line, "[展開]")
-                self.trajectory_fold_state[summary_line] = True
-                
-        except Exception as e:
-            print(f"切換軌跡摺疊失敗: {e}")
-    
-    def _update_trajectory_summary_text(self, line_num, action_text):
-        """更新軌跡摘要行的展開/收合文字"""
-        try:
-            line_start = f"{line_num}.0"
-            line_end = f"{line_num}.0 lineend"
-            line_text = self.text_editor.get(line_start, line_end)
-            
-            # 替換 [展開] 或 [收合]
-            import re
-            new_text = re.sub(r'\[(展開|收合)\]', f'[{action_text}]', line_text)
-            
-            #  先移除舊標籤，避免標籤累積
-            self.text_editor.tag_remove("trajectory_clickable", line_start, line_end)
-            
-            # 更新文字
-            self.text_editor.delete(line_start, line_end)
-            self.text_editor.insert(line_start, new_text)
-            
-            # 重新套用樣式
-            self.text_editor.tag_add("trajectory_clickable", line_start, line_end)
-        except Exception as e:
-            print(f"更新摘要文字失敗: {e}")
+            from parser.command_lang import translate_script_line_to_canonical
+            canonical_lines = [translate_script_line_to_canonical(line) for line in lines]
+        except Exception:
+            canonical_lines = lines
+        move_pattern = re.compile(r"^\s*>移動至\(\s*-?\d+\s*,\s*-?\d+\s*\)")
+        self._trajectory_ranges = {}
+        self.trajectory_fold_state = {}
+        line_index = 0
+        while line_index < len(canonical_lines):
+            if not move_pattern.match(canonical_lines[line_index]):
+                line_index += 1
+                continue
+            start = line_index
+            while line_index + 1 < len(canonical_lines) and move_pattern.match(canonical_lines[line_index + 1]):
+                line_index += 1
+            end = line_index
+            if end - start >= 2:
+                start_line = start + 1
+                self._trajectory_ranges[start_line] = end + 1
+                self.trajectory_fold_state[start_line] = False
+            line_index += 1
+
+        self._trajectory_source_text = self.text_editor.get("1.0", "end-1c")
+        if fold_all is None:
+            fold_all = self.simplify_display_var.get()
+        if fold_all:
+            for start_line in self._trajectory_ranges:
+                self._set_trajectory_fold(start_line, True)
+
+    def _replace_editor_text(self, content):
+        """Safely replace the script buffer and rebuild display-only folds."""
+        self._remove_trajectory_markers()
+        self.text_editor.delete("1.0", "end")
+        self.text_editor.insert("1.0", content)
+        self.text_editor.edit_modified(False)
+        self._refresh_trajectory_display()
+
+    def _toggle_trajectory_display(self):
+        """只切換軌跡列的顯示，不重新載入或改寫腳本。"""
+        if self.grid_mode:
+            if self._grid_loading:
+                self.simplify_display_var.set(not self.simplify_display_var.get())
+                return
+            self._save_grid_to_text()
+            self._load_text_to_grid()
+            return
+        self._refresh_trajectory_display(fold_all=self.simplify_display_var.get())
     
     def _toggle_label_fold(self, label_name):
         """切換標籤範圍的摺疊狀態"""
@@ -1609,16 +1680,16 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         colors = status_colors.get(status_type, status_colors["info"])
         self.status_label.config(text=text, bg=colors["bg"], fg=colors["fg"])
     
-    def _toggle_trajectory_display(self):
-        """切換軌跡顯示模式（簡化/完整）"""
-        # 清空摺疊狀態
-        self.trajectory_fold_state = {}
-        # 重新載入腳本以套用新的顯示模式
-        self._load_script()
-    
     def _toggle_workflow_mode(self):
         """切換文字/Workflow流程圖模式"""
         if self.workflow_mode_var.get():
+            if self.grid_mode and self._grid_loading:
+                self.workflow_mode_var.set(False)
+                self._update_status("網格仍在載入，完成後再切換圖形模式。", "warning")
+                return
+            if self.grid_mode:
+                self.grid_mode_var.set(False)
+                self._toggle_grid_mode()
             # 切換到 Workflow 模式
             self._switch_to_workflow_mode()
         else:
@@ -2593,106 +2664,12 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         self._update_status("已智能排列節點", "success")
     
     def _auto_fold_all_trajectories(self):
-        """自動摺疊所有軌跡區塊"""
-        try:
-            content = self.text_editor.get("1.0", "end")
-            lines = content.split('\n')
-            
-            for i, line in enumerate(lines, 1):
-                if line.startswith("# [軌跡]") and "[展開]" in line:
-                    # 找到軌跡摘要行，觸發摺疊
-                    self._toggle_trajectory_fold(i)
-        except Exception as e:
-            print(f"自動摺疊失敗: {e}")
-    
+        """自動摺疊所有軌跡區塊。"""
+        self._refresh_trajectory_display(fold_all=True)
+
     def _simplify_trajectory_display(self, lines: list) -> list:
-        """摺疊軌跡顯示：將連續的移動指令折疊為可展開的摘要行
-        
-        Args:
-            lines: 原始文字指令列表
-            
-        Returns:
-            簡化後的文字指令列表（預設摺疊）
-        """
-        if not self.simplify_display_var.get():
-            return lines  # 不簡化，返回原始內容
-        
-        simplified = []
-        trajectory_buffer = []
-        trajectory_start_time = None
-        
-        for line in lines:
-            # 檢測移動指令
-            if line.startswith(">移動至(") and ", T=" in line:
-                if not trajectory_buffer:
-                    # 記錄軌跡開始
-                    match = re.search(r'T=(\d+s\d+)', line)
-                    if match:
-                        trajectory_start_time = match.group(1)
-                trajectory_buffer.append(line)
-            else:
-                # 非移動指令，處理累積的軌跡
-                if len(trajectory_buffer) > 3:  # 只簡化超過3個點的軌跡
-                    # 提取起點和終點座標（支援負數）
-                    start_match = re.search(r'>移動至\((-?\d+),(-?\d+)\)', trajectory_buffer[0])
-                    end_match = re.search(r'>移動至\((-?\d+),(-?\d+)\)', trajectory_buffer[-1])
-                    end_time_match = re.search(r'T=(\d+s\d+)', trajectory_buffer[-1])
-                    
-                    if start_match and end_match and end_time_match:
-                        start_pos = f"({start_match.group(1)},{start_match.group(2)})"
-                        end_pos = f"({end_match.group(1)},{end_match.group(2)})"
-                        end_time = end_time_match.group(1)
-                        point_count = len(trajectory_buffer)
-                        
-                        # 計算持續時間
-                        start_seconds = self._parse_time(trajectory_start_time)
-                        end_seconds = self._parse_time(end_time)
-                        duration = end_seconds - start_seconds
-                        
-                        # 生成摘要行（可點擊展開）
-                        summary = f"# [軌跡] {start_pos}→{end_pos} 共{point_count}點 {duration:.1f}秒 [展開]\n"
-                        simplified.append(summary)
-                        
-                        # 存儲軌跡詳細內容（預設隱藏）
-                        simplified.append(f"# [軌跡開始]\n")
-                        for traj_line in trajectory_buffer:
-                            simplified.append(traj_line)  # 不加 # 前綴，保持原始指令
-                        simplified.append(f"# [軌跡結束]\n")
-                else:
-                    # 軌跡太短，保留原樣
-                    simplified.extend(trajectory_buffer)
-                
-                trajectory_buffer = []
-                trajectory_start_time = None
-                simplified.append(line)
-        
-        # 處理結尾的軌跡
-        if len(trajectory_buffer) > 3:
-            start_match = re.search(r'>移動至\((-?\d+),(-?\d+)\)', trajectory_buffer[0])
-            end_match = re.search(r'>移動至\((-?\d+),(-?\d+)\)', trajectory_buffer[-1])
-            end_time_match = re.search(r'T=(\d+s\d+)', trajectory_buffer[-1])
-            
-            if start_match and end_match and end_time_match:
-                start_pos = f"({start_match.group(1)},{start_match.group(2)})"
-                end_pos = f"({end_match.group(1)},{end_match.group(2)})"
-                end_time = end_time_match.group(1)
-                point_count = len(trajectory_buffer)
-                
-                start_seconds = self._parse_time(trajectory_start_time)
-                end_seconds = self._parse_time(end_time)
-                duration = end_seconds - start_seconds
-                
-                summary = f"# [軌跡] {start_pos}→{end_pos} 共{point_count}點 {duration:.1f}秒 [展開]\n"
-                simplified.append(summary)
-                
-                simplified.append(f"# [軌跡開始]\n")
-                for traj_line in trajectory_buffer:
-                    simplified.append(traj_line)  # 不加 # 前綴，保持原始指令
-                simplified.append(f"# [軌跡結束]\n")
-        else:
-            simplified.extend(trajectory_buffer)
-        
-        return simplified
+        """保留相容介面；軌跡只由 Text widget 的顯示標籤折疊。"""
+        return lines
     
     def _create_command_buttons_in_frame(self, parent_frame):
         """在指定的父框架中創建快速指令按鈕區（分類選單切換）"""
@@ -2760,7 +2737,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         
         # 創建分類選單按鈕區（上方）
         category_btn_frame = tk.Frame(cmd_frame, bg="#2b2b2b")
-        category_btn_frame.pack(fill="x", padx=10, pady=(5, 10))
+        category_btn_frame.pack(fill="x", padx=1, pady=(0, 1))
         
         # 創建分類按鈕
         self.category_buttons = {}
@@ -2783,7 +2760,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
                 cursor="hand2",
                 command=lambda cat=category_name: self._switch_category(cat)
             )
-            btn.grid(row=idx // 3, column=idx % 3, padx=2, pady=2, sticky="ew")
+            btn.grid(row=idx // 3, column=idx % 3, padx=(0, 1), pady=(0, 1), sticky="ew")
             self.category_buttons[category_name] = btn
             
             # 配置列權重使按鈕平均分配寬度
@@ -2791,7 +2768,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         
         # 創建按鈕區外框
         button_area_frame = tk.Frame(cmd_frame, bg="#2b2b2b", relief="groove", bd=1, highlightbackground="#555555", highlightthickness=1)
-        button_area_frame.pack(fill="both", expand=True, padx=10, pady=(0, 5))
+        button_area_frame.pack(fill="both", expand=True, padx=1, pady=(0, 1))
         
         # 創建 Canvas 和 Scrollbar 以支援捲動（顯示當前分類的按鈕）
         canvas = tk.Canvas(button_area_frame, bg="#2b2b2b", highlightthickness=0)
@@ -2813,7 +2790,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         canvas.configure(yscrollcommand=scrollbar.set)
         
         # 放置 Canvas 和 Scrollbar
-        canvas.pack(side="left", fill="both", expand=True, padx=5, pady=5)
+        canvas.pack(side="left", fill="both", expand=True, padx=1, pady=1)
         scrollbar.pack(side="right", fill="y")
         
         # 在 Canvas 上創建視窗
@@ -2913,7 +2890,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
                     wraplength=100  # 文字換行
                 )
             
-            btn.grid(row=row, column=col, padx=3, pady=3, sticky="ew")
+            btn.grid(row=row, column=col, padx=(0, 1), pady=(0, 1), sticky="ew")
             
             # 配置列權重使按鈕平均分配寬度
             self.button_container.grid_columnconfigure(col, weight=1)
@@ -3028,7 +3005,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
     
 
     def _open_image_gallery(self):
-        gallery = ImageGalleryViewer(self, self)
+        self._gallery_window = ImageGalleryViewer(self, self)
 
     def _show_command_reference(self):
         """顯示指令說明視窗（2.7.4 版本 - 使用 grid 佈局）"""
@@ -3406,21 +3383,24 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         
         # 建立空白腳本
         try:
-            empty_script = {
-                "events": [],
-                "settings": {
-                    "speed": "100",
-                    "repeat": "1",
-                    "repeat_time": "00:00:00",
-                    "repeat_interval": "00:00:00"
-                }
+            new_settings = {
+                "speed": "100",
+                "repeat": "1",
+                "repeat_time": "00:00:00",
+                "repeat_interval": "00:00:00",
+                "random_interval": False,
+                "script_hotkey": "",
+                "script_actions": [],
+                "window_info": None,
             }
+            empty_script = {"events": [], "settings": new_settings.copy()}
             
             with open(script_path, 'w', encoding='utf-8') as f:
                 json.dump(empty_script, f, ensure_ascii=False, indent=2)
             
             # 設定為當前腳本
             self.script_path = script_path
+            self.original_settings = new_settings.copy()
             
             # 載入空白腳本
             self.text_editor.delete("1.0", "end")
@@ -3441,8 +3421,10 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
     
     def _load_script(self):
         """載入腳本並轉換為文字指令"""
+        self._remove_trajectory_markers()
         if not self.script_path or not os.path.exists(self.script_path):
             self.text_editor.delete("1.0", "end")
+            self._refresh_trajectory_display()
             # 不再顯示標題文字，直接空白
             return
         
@@ -3472,6 +3454,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
                 self._show_message("無法編輯", "群組播放組合無法直接在編輯器中修改！\n\n請單獨開啟左側列表中的個別腳本進行編輯，群組播放佇列請在主介面中操作。", "warning")
                 self.text_editor.insert("end", "# [系統提示] 您正在嘗試開啟群組播放佇列\n# 此檔案格式為虛擬組合，無法直接編輯\n# 若要修改動作，請單獨開啟組合內的各別腳本")
                 self._apply_syntax_highlighting()
+                self._refresh_trajectory_display()
                 return
             
             # === 應用軌跡過濾 ===
@@ -3538,10 +3521,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
                 
                 # 載入後套用語法高亮
                 self._apply_syntax_highlighting()
-                
-                #  自動摺疊所有軌跡（如果啟用簡化顯示）
-                if self.simplify_display_var.get():
-                    self.after(100, self._auto_fold_all_trajectories)
+                self._refresh_trajectory_display()
                 
                 self._update_status(
                     f"已載入: {os.path.basename(self.script_path)} ({len(data.get('events', []))}筆事件)",
@@ -3955,6 +3935,12 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         if not self.script_path:
             self._show_message("警告", "沒有指定要儲存的腳本檔案", "warning")
             return
+
+        if self.grid_mode:
+            if self._grid_loading:
+                self._update_status("網格仍在載入，完成後再儲存。", "warning")
+                return
+            self._save_grid_to_text()
         
         try:
             # 獲取編輯器內容
@@ -4321,6 +4307,10 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
     
     def _on_text_modified(self, event=None):
         """文字內容修改時觸發語法高亮（優化版：防抖動處理）"""
+        if self.text_editor.get("1.0", "end-1c") == self._trajectory_source_text:
+            self.text_editor.edit_modified(False)
+            return
+
         # 重置 modified 標誌
         self.text_editor.edit_modified(False)
         
@@ -4330,6 +4320,9 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         
         # 延遲執行語法高亮以提高效能（延長至150ms避免卡頓）
         self._highlight_after_id = self.after(150, self._apply_syntax_highlighting)
+        if hasattr(self, "_trajectory_refresh_after_id"):
+            self.after_cancel(self._trajectory_refresh_after_id)
+        self._trajectory_refresh_after_id = self.after(180, self._refresh_trajectory_display)
     
     def _apply_syntax_highlighting(self):
         self._apply_syntax_highlighting_to_widget(self.text_editor)
@@ -4533,26 +4526,32 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
     def _translate_script_to_lang(self, lang):
         try:
             from parser.command_lang import translate_ui_string, translate_script_line_to_canonical
+
+            if self.grid_mode and self._grid_loading:
+                self.eng_mode_var.set(not self.eng_mode_var.get())
+                self._update_status("網格仍在載入，完成後再切換 ENG mode。", "warning")
+                return
+            if self.grid_mode:
+                self._save_grid_to_text()
             
             content = self.text_editor.get("1.0", "end-1c")
             lines = content.split('\n')
             
             translated_lines = []
             for line in lines:
+                if line.lstrip().startswith("#"):
+                    translated_lines.append(line)
+                    continue
                 zh_line = translate_script_line_to_canonical(line)
                 target_line = translate_ui_string(zh_line, lang)
                 translated_lines.append(target_line)
                 
             new_content = '\n'.join(translated_lines)
             
-            self.text_editor.delete("1.0", "end")
-            
-            if hasattr(self, "_original_text_insert"):
-                self._original_text_insert("1.0", new_content)
-            else:
-                self.text_editor.insert("1.0", new_content)
-                
+            self._replace_editor_text(new_content)
             self._apply_syntax_highlighting()
+            if self.grid_mode:
+                self._load_text_to_grid()
         except Exception as e:
             self._show_message("Error", f"Failed to translate script: {e}", "error")
 
@@ -4727,12 +4726,22 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
                 script_name = os.path.splitext(os.path.basename(self.script_path))[0]
                 self.parent.script_var.set(script_name)
             
-            # 6. 記錄視窗資訊（避免執行時彈窗）
-            if hasattr(self.parent, 'target_hwnd') and self.parent.target_hwnd:
-                from utils.utils import get_window_info
-                current_info = get_window_info(self.parent.target_hwnd)
-                if current_info:
-                    self.parent.recorded_window_info = current_info
+            # 6. 保留腳本記錄的視窗狀態，供主程式播放前比較
+            if hasattr(self.parent, 'recorded_window_info'):
+                window_info = settings.get("window_info")
+                if isinstance(window_info, dict):
+                    self.parent.recorded_window_info = window_info
+                elif settings.get("window_size"):
+                    window_size = settings["window_size"]
+                    self.parent.recorded_window_info = {
+                        "size": tuple(window_size),
+                        "position": (0, 0),
+                        "dpi_scale": 1.0,
+                        "screen_resolution": (1920, 1080),
+                        "client_size": tuple(window_size),
+                    }
+                else:
+                    self.parent.recorded_window_info = None
             
             # 7. 確認狀態並執行腳本
             event_count = len(data.get("events", []))
@@ -4870,8 +4879,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             screen_width = self.winfo_screenwidth()
             screen_height = self.winfo_screenheight()
             
-            # 步驟1: 先最小化到工作列（讓 Windows 移除視窗的視覺效果）
-            self.state('iconic')
+            # 編輯器是 transient 視窗，不能 iconify；直接隱藏即可。
             if self.parent:
                 self.parent.state('iconic')
             
@@ -5020,11 +5028,51 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             self._restore_windows()
             self._show_message("錯誤", f"儲存圖片失敗：{e}", "error")
     
-    def _show_name_and_preview_dialog(self, screenshot):
+    def _get_image_sound_settings(self, image_name):
+        try:
+            script_text = self.text_editor.get("1.0", "end-1c")
+        except Exception:
+            return "off", "", 1
+
+        for line in script_text.splitlines():
+            name_match = re.match(r"\s*>辨識>\s*([^,]+)", line)
+            if not name_match or name_match.group(1).strip() != image_name:
+                continue
+            sound_match = re.search(r"音效\((預設|關閉|WAV:([^)]*))\)", line)
+            repeat_match = re.search(r"提示次數\((\d+)\)", line)
+            sound_mode = "off"
+            sound_path = ""
+            if sound_match:
+                sound_value = sound_match.group(1)
+                if sound_value.startswith("WAV:"):
+                    sound_mode = "custom"
+                    sound_path = unquote(sound_value[4:])
+                elif sound_value == "預設":
+                    sound_mode = "default"
+                elif sound_value == "關閉":
+                    sound_mode = "off"
+            repeat = max(1, min(10, int(repeat_match.group(1)))) if repeat_match else 1
+            return sound_mode, sound_path, repeat
+        return "off", "", 1
+
+    def _edit_existing_image_sound(self, image_path):
+        try:
+            with Image.open(image_path) as image:
+                self._show_name_and_preview_dialog(
+                    image.copy(),
+                    existing_image_path=image_path,
+                )
+        except Exception as exc:
+            messagebox.showerror("錯誤", f"無法開啟圖庫圖片：{exc}", parent=self)
+
+    def _show_name_and_preview_dialog(self, screenshot, existing_image_path=None):
         """顯示圖片預覽和命名的合併對話視窗"""
-        
-        # 在顯示對話框前，動態更新最新的可用圖片編號
-        self._pic_counter = self._get_next_pic_number()
+
+        existing_image_name = None
+        if existing_image_path:
+            existing_image_name = os.path.splitext(os.path.basename(existing_image_path))[0]
+        else:
+            self._pic_counter = self._get_next_pic_number()
         
         dialog = tk.Toplevel(self)
         set_window_icon(dialog)
@@ -5037,12 +5085,12 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         result = {"confirmed": False, "name": None}
         
         # 主框架
-        main_frame = tk.Frame(dialog, bg=MIMIC_COLORS["panel"], padx=20, pady=20)
+        main_frame = tk.Frame(dialog, bg=MIMIC_COLORS["panel"], padx=1, pady=1)
         main_frame.pack(fill="both", expand=True)
         
         # ========== 命名區域 ==========
         name_frame = tk.Frame(main_frame, bg=MIMIC_COLORS["panel"])
-        name_frame.pack(fill="x", pady=(0, 15))
+        name_frame.pack(fill="x", pady=(0, 1))
         
         tk.Label(
             name_frame,
@@ -5050,22 +5098,131 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             font=font_tuple(11, "bold"),
             bg=MIMIC_COLORS["panel"],
             fg=MIMIC_COLORS["info"]
-        ).pack(anchor="w", pady=(0, 10))
+        ).pack(anchor="w", pady=(0, 1))
         
         # 輸入框
         input_frame = tk.Frame(name_frame, bg=MIMIC_COLORS["panel"])
         input_frame.pack(anchor="w")
         
-        tk.Label(input_frame, text="pic", font=font_tuple(10, "bold"), bg=MIMIC_COLORS["panel"], fg=MIMIC_COLORS["foreground"]).pack(side="left")
-        
-        name_entry = tk.Entry(input_frame, width=25, font=font_tuple(10))
-        name_entry.pack(side="left", padx=5)
-        name_entry.insert(0, f"{self._pic_counter:02d}")
-        name_entry.focus_set()
-        name_entry.select_range(0, tk.END)
+        name_prefix_label = tk.Label(input_frame, text="pic", font=font_tuple(10, "bold"), bg=MIMIC_COLORS["panel"], fg=MIMIC_COLORS["foreground"])
+        name_prefix_label.pack(side="left")
+
+        name_entry = tk.Entry(input_frame, width=20, font=font_tuple(10))
+        name_entry.pack(side="left", padx=1)
+        if existing_image_name:
+            if existing_image_name.lower().startswith("pic"):
+                name_entry.insert(0, existing_image_name[3:])
+            else:
+                name_prefix_label.pack_forget()
+                name_entry.insert(0, existing_image_name)
+            sound_mode, sound_path, sound_repeat = self._get_image_sound_settings(existing_image_name)
+        else:
+            name_entry.insert(0, f"{self._pic_counter:02d}")
+            name_entry.focus_set()
+            name_entry.select_range(0, tk.END)
+            sound_mode, sound_path, sound_repeat = "off", "", 1
+
+        sound_frame = tk.Frame(main_frame, bg=MIMIC_COLORS["panel"])
+        sound_frame.pack(fill="x", pady=0)
+        tk.Label(
+            sound_frame,
+            text="辨識提示音",
+            bg=MIMIC_COLORS["panel"],
+            fg=MIMIC_COLORS["foreground"],
+        ).pack(anchor="w", pady=(0, 1))
+        sound_controls_frame = tb.Frame(sound_frame)
+        sound_controls_frame.pack(fill="x")
+        sound_mode_labels = {
+            "default": "預設提示音",
+            "custom": "自訂 WAV",
+            "off": "關閉提示音",
+        }
+        sound_mode_var = tk.StringVar(value=sound_mode_labels[sound_mode])
+        sound_mode_combo = ttk.Combobox(
+            sound_controls_frame,
+            textvariable=sound_mode_var,
+            values=("預設提示音", "自訂 WAV", "關閉提示音"),
+            state="readonly",
+            width=11,
+            style="My.TCombobox",
+        )
+        sound_mode_combo.pack(side="left", padx=(0, 1))
+        sound_path_var = tk.StringVar()
+        sound_path_var.set(sound_path)
+        sound_path_entry = tb.Entry(
+            sound_frame,
+            textvariable=sound_path_var,
+            width=32,
+            style="My.TEntry",
+        )
+        sound_path_entry.pack(fill="x", pady=(1, 0))
+
+        def choose_sound_file():
+            sound_path = filedialog.askopenfilename(
+                parent=dialog,
+                title="選擇提示音 WAV",
+                filetypes=[("WAV 音效", "*.wav")],
+            )
+            if sound_path:
+                sound_path_var.set(sound_path)
+                sound_mode_var.set("自訂 WAV")
+
+        def preview_sound():
+            try:
+                import winsound
+                if sound_mode_var.get() == "自訂 WAV":
+                    sound_path = sound_path_var.get().strip()
+                    if not sound_path or not os.path.isfile(sound_path):
+                        messagebox.showwarning("提示音", "請先選擇有效的 WAV 檔案。", parent=dialog)
+                        return
+                    winsound.PlaySound(sound_path, winsound.SND_FILENAME | winsound.SND_ASYNC)
+                elif sound_mode_var.get() == "預設提示音":
+                    winsound.Beep(880, 70)
+                    winsound.Beep(1175, 95)
+            except Exception as exc:
+                messagebox.showwarning("提示音", f"無法播放提示音：{exc}", parent=dialog)
+
+        tb.Button(
+            sound_controls_frame,
+            text="選擇",
+            command=choose_sound_file,
+            bootstyle="info",
+            width=5,
+        ).pack(side="left", padx=(0, 1))
+        tb.Button(
+            sound_controls_frame,
+            text="▶",
+            command=preview_sound,
+            bootstyle="info",
+            width=3,
+        ).pack(side="left", padx=(0, 1))
+        tk.Label(
+            sound_controls_frame,
+            text="次數",
+            bg=MIMIC_COLORS["input"],
+            fg=MIMIC_COLORS["foreground"],
+            font=font_tuple(10),
+        ).pack(side="left", padx=(0, 1))
+        sound_repeat_var = tk.StringVar(value=str(sound_repeat))
+        sound_repeat_entry = tk.Entry(
+            sound_controls_frame,
+            textvariable=sound_repeat_var,
+            width=4,
+            font=font_tuple(10),
+            bg=MIMIC_COLORS["input"],
+            fg=MIMIC_COLORS["foreground"],
+            insertbackground=MIMIC_COLORS["foreground"],
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground=MIMIC_COLORS["panel"],
+            highlightcolor=MIMIC_COLORS["info"],
+        )
+        repeat_vcmd = (dialog.register(lambda value: value.isdigit() or value == ""), "%P")
+        sound_repeat_entry.configure(validate="key", validatecommand=repeat_vcmd)
+        sound_repeat_entry.pack(side="left")
         
         # ========== 分隔線 ==========
-        tk.Frame(main_frame, height=1, bg="#e0e0e0").pack(fill="x", pady=10)
+        tk.Frame(main_frame, height=1, bg="#e0e0e0").pack(fill="x", pady=(1, 0))
         
         # ========== 預覽與去背區域 ==========
         preview_frame = tk.Frame(main_frame, bg=MIMIC_COLORS["panel"])
@@ -5077,11 +5234,11 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             font=font_tuple(11, "bold"),
             bg=MIMIC_COLORS["panel"],
             fg=MIMIC_COLORS["info"]
-        ).pack(anchor="w", pady=(0, 5))
+        ).pack(anchor="w", pady=(0, 1))
         
         # 二值化控制區
         bin_frame = tk.Frame(preview_frame, bg=MIMIC_COLORS["input"], relief="solid", bd=1)
-        bin_frame.pack(fill="x", pady=(0, 10), padx=5)
+        bin_frame.pack(fill="x", pady=(0, 1), padx=1)
         
         enable_bin_var = tk.BooleanVar(value=False)
         invert_bin_var = tk.BooleanVar(value=False)
@@ -5092,7 +5249,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         
         def update_preview(*args):
             img_width, img_height = screenshot.size
-            max_width, max_height = 500, 350
+            max_width, max_height = 330, 350
             scale = min(max_width / img_width, max_height / img_height, 1.0)
             new_width = int(img_width * scale)
             new_height = int(img_height * scale)
@@ -5128,20 +5285,20 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             img_label.image = photo
 
         ctrl_top = tk.Frame(bin_frame, bg=MIMIC_COLORS["input"])
-        ctrl_top.pack(fill="x", padx=10, pady=5)
+        ctrl_top.pack(fill="x", padx=1, pady=(1, 0))
         
         tk.Checkbutton(ctrl_top, text="啟用二值化去背", variable=enable_bin_var, command=update_preview, bg=MIMIC_COLORS["input"], fg=MIMIC_COLORS["foreground"], selectcolor=MIMIC_COLORS["primary"]).pack(side="left")
-        tk.Checkbutton(ctrl_top, text="反轉黑白", variable=invert_bin_var, command=update_preview, bg=MIMIC_COLORS["input"], fg=MIMIC_COLORS["foreground"], selectcolor=MIMIC_COLORS["primary"]).pack(side="left", padx=10)
+        tk.Checkbutton(ctrl_top, text="反轉黑白", variable=invert_bin_var, command=update_preview, bg=MIMIC_COLORS["input"], fg=MIMIC_COLORS["foreground"], selectcolor=MIMIC_COLORS["primary"]).pack(side="left", padx=(0, 1))
         
         ctrl_bot = tk.Frame(bin_frame, bg=MIMIC_COLORS["input"])
-        ctrl_bot.pack(fill="x", padx=10, pady=(0, 5))
+        ctrl_bot.pack(fill="x", padx=1, pady=(1, 0))
         
         tk.Label(ctrl_bot, text="亮度門檻:", bg=MIMIC_COLORS["input"], fg=MIMIC_COLORS["foreground"]).pack(side="left")
-        slider = tk.Scale(ctrl_bot, from_=0, to=255, orient="horizontal", variable=threshold_var, command=update_preview, bg=MIMIC_COLORS["input"], fg=MIMIC_COLORS["foreground"], troughcolor=MIMIC_COLORS["primary"], length=300)
-        slider.pack(side="left", padx=5)
+        slider = tk.Scale(ctrl_bot, from_=0, to=255, orient="horizontal", variable=threshold_var, command=update_preview, bg=MIMIC_COLORS["input"], fg=MIMIC_COLORS["foreground"], troughcolor=MIMIC_COLORS["primary"], length=200)
+        slider.pack(side="left", padx=1)
         
         img_label = tk.Label(preview_frame, bg="gray", relief="solid", borderwidth=1)
-        img_label.pack(pady=(0, 15))
+        img_label.pack(pady=(0, 1))
         
         update_preview()
         
@@ -5153,8 +5310,24 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             custom_name = name_entry.get().strip()
             if not custom_name:
                 custom_name = f"{self._pic_counter:02d}"
-            result["name"] = f"pic{custom_name}"
+            if any(char in custom_name for char in '<>:"/\\|?*,\r\n') or custom_name in {".", ".."}:
+                messagebox.showwarning("圖片名稱", "名稱含有無效字元。", parent=dialog)
+                return
+            sound_mode = sound_mode_var.get()
+            sound_path = sound_path_var.get().strip()
+            if sound_mode == "自訂 WAV" and (not sound_path or not os.path.isfile(sound_path)):
+                messagebox.showwarning("提示音", "請選擇有效的 WAV 檔案。", parent=dialog)
+                return
+            if existing_image_name and not existing_image_name.lower().startswith("pic"):
+                result["name"] = custom_name
+            else:
+                result["name"] = f"pic{custom_name}"
             result["screenshot"] = processed_img_ref[0]
+            result["existing_image_path"] = existing_image_path
+            result["sound_mode"] = sound_mode
+            result["sound_path"] = sound_path
+            repeat_value = sound_repeat_var.get().strip()
+            result["sound_repeat"] = max(1, min(10, int(repeat_value))) if repeat_value else 1
             result["confirmed"] = True
             dialog.destroy()
         
@@ -5172,7 +5345,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             padx=30,
             pady=8,
             cursor="hand2"
-        ).pack(side="left", padx=(0, 10))
+        ).pack(side="left", padx=(0, 1))
         
         tk.Button(
             btn_frame,
@@ -5204,11 +5377,61 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         
         # 如果確認，儲存圖片並插入指令
         if result["confirmed"] and result["name"]:
-            self._save_and_insert_commands(result.get("screenshot", screenshot), result["name"])
+            self._save_and_insert_commands(
+                result.get("screenshot", screenshot),
+                result["name"],
+                result.get("sound_mode", "關閉提示音"),
+                result.get("sound_path", ""),
+                result.get("sound_repeat", 1),
+                result.get("existing_image_path"),
+            )
     
-    def _save_and_insert_commands(self, screenshot, display_name):
+    def _save_and_insert_commands(self, screenshot, display_name, sound_mode="關閉提示音", sound_path="", sound_repeat=1, existing_image_path=None):
         """儲存圖片並自動插入指令"""
         try:
+            sound_repeat = max(1, min(10, int(sound_repeat)))
+            if sound_mode == "自訂 WAV":
+                sound_option = f"WAV:{quote(sound_path, safe='')}"
+            elif sound_mode == "關閉提示音":
+                sound_option = "關閉"
+            else:
+                sound_option = "預設"
+            sound_options = f", 音效({sound_option}), 提示次數({sound_repeat})"
+
+            if existing_image_path:
+                old_name = os.path.splitext(os.path.basename(existing_image_path))[0]
+                extension = os.path.splitext(existing_image_path)[1]
+                new_image_path = os.path.join(os.path.dirname(existing_image_path), display_name + extension)
+                renamed = os.path.normcase(os.path.abspath(existing_image_path)) != os.path.normcase(os.path.abspath(new_image_path))
+                if renamed and os.path.exists(new_image_path):
+                    raise FileExistsError(f"圖片名稱已存在：{display_name}{extension}")
+                if renamed:
+                    os.rename(existing_image_path, new_image_path)
+                try:
+                    if not self._update_image_sound_command(old_name, sound_options, display_name):
+                        self.text_editor.insert(
+                            tk.INSERT,
+                            f">辨識>{display_name}{sound_options}, T=0s000\n",
+                        )
+                except Exception:
+                    if renamed:
+                        os.rename(new_image_path, existing_image_path)
+                    raise
+                recorder = getattr(self.parent, "core_recorder", None)
+                if recorder and hasattr(recorder, "clear_image_cache"):
+                    recorder.clear_image_cache()
+                gallery = getattr(self, "_gallery_window", None)
+                if gallery:
+                    try:
+                        if gallery.winfo_exists():
+                            gallery.db.sync_directory(gallery.images_root)
+                            gallery._load_directories()
+                            gallery._load_images()
+                    except tk.TclError:
+                        pass
+                self._update_status(f"已更新圖片辨識提示音：{display_name}", "success")
+                return
+
             # 檔案名稱使用完整的 display_name
             image_filename = f"{display_name}.png"
             image_path = os.path.join(self.images_dir, image_filename)
@@ -5221,7 +5444,9 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             
             # 自動插入辨識指令（時間固定為 T=0s000）
             # 生成指令文字
-            commands = f">辨識>{display_name}, T=0s000\n"
+            commands = (
+                f">辨識>{display_name}{sound_options}, T=0s000\n"
+            )
             
             # 在游標位置插入
             self.text_editor.insert(tk.INSERT, commands)
@@ -5231,6 +5456,39 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             
         except Exception as e:
             self._show_message("錯誤", f"儲存圖片失敗：{e}", "error")
+
+    def _update_image_sound_command(self, image_name, sound_options, new_image_name=None):
+        current_text = self.text_editor.get("1.0", "end-1c")
+        updated_lines = []
+        updated = False
+        command_pattern = re.compile(
+            rf"^(\s*>辨識>\s*{re.escape(image_name)})(?=\s*(?:,|$))(.*)$"
+        )
+
+        for line in current_text.splitlines(keepends=True):
+            match = command_pattern.match(line.rstrip("\r\n"))
+            if not match:
+                updated_lines.append(line)
+                continue
+
+            prefix, options = match.groups()
+            if new_image_name is not None:
+                prefix = prefix[:-len(image_name)] + new_image_name
+            options = re.sub(r",\s*音效\([^)]*\)", "", options)
+            options = re.sub(r",\s*提示次數\(\d+\)", "", options)
+            time_match = re.search(r",\s*T=", options)
+            if time_match:
+                options = options[:time_match.start()] + sound_options + options[time_match.start():]
+            else:
+                options += sound_options
+            updated_lines.append(prefix + options + ("\n" if line.endswith(("\n", "\r")) else ""))
+            updated = True
+
+        if updated:
+            self.text_editor.delete("1.0", tk.END)
+            self.text_editor.insert("1.0", "".join(updated_lines))
+            self._on_text_modified()
+        return updated
     
     def _capture_keyboard(self):
         dialog = KeyCaptureDialog(self, lambda key: self._insert_command_template(f">按下{key}, T=0s500"))
@@ -5275,8 +5533,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             screen_width = self.winfo_screenwidth()
             screen_height = self.winfo_screenheight()
             
-            # 步驟1: 先最小化到工作列
-            self.state('iconic')
+            # 編輯器是 transient 視窗，不能 iconify；直接隱藏即可。
             if self.parent:
                 self.parent.state('iconic')
             
@@ -6069,7 +6326,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
     
     def _draw_pcb_graph(self):
         """繪製 PCB 風格圖形"""
-        self.workflow_canvas.configure(bg="#010409")
+        self.workflow_canvas.configure(bg="#1e1e1e")
         
         # 1. 創建路由器 (v2.8.3: 傳入縮放比例)
         self.pcb_router = GlobalRouter(self.pcb_nodes, scale=getattr(self, "workflow_scale", 1.0))
@@ -6099,7 +6356,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             ))
     
     def _draw_pcb_node(self, idx, node):
-        """繪製單個 PCB 風格節點 - GitHub Actions 風格 (圓角矩形)"""
+        """以精簡的 1px 節點樣式繪製單一動作。"""
         x, y = node["x"], node["y"]
         w, h = node["width"], node["height"]
         name = node["name"]
@@ -6109,52 +6366,28 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         # 根據類型設定樣式
         style = self._get_pcb_node_style(name, node_type)
         
-        # 陰影 (圓角)
-        create_rounded_rect(
-            self.workflow_canvas,
-            x + 2, y + 2, x + w + 2, y + h + 2,
-            radius=PCB_CORNER_RADIUS,
-            fill="#010409", outline="",
-            tags=(tag, "pcb_node")
-        )
-        
-        # 卡片背景 (圓角矩形)
-        create_rounded_rect(
-            self.workflow_canvas,
+        self.workflow_canvas.create_rectangle(
             x, y, x + w, y + h,
-            radius=PCB_CORNER_RADIUS,
-            fill=PCB_COLORS["card"], outline=style["border"], width=2,
+            fill=PCB_COLORS["card"], outline=style["border"], width=1,
             tags=(tag, "pcb_node", "pcb_card")
         )
-        
-        # 左側圖示背景 (GitHub 風格 - 較小的圓形)
-        icon_x, icon_y = x + 16, y + h // 2
-        self.workflow_canvas.create_oval(
-            icon_x - 8, icon_y - 8, icon_x + 8, icon_y + 8,
+
+        self.workflow_canvas.create_rectangle(
+            x, y, x + 3, y + h,
             fill=style["icon_color"], outline="",
             tags=(tag, "pcb_node")
         )
-        
-        # 圖示文字 (使用  符號類似 GitHub Actions)
-        icon_text = "" if style["icon"] == "▶" else style["icon"]
-        self.workflow_canvas.create_text(
-            icon_x, icon_y, text=icon_text,
-            fill="white", font=("Segoe UI", 7, "bold"),
-            tags=(tag, "pcb_node")
-        )
-        
-        # 標題文字 (置左)
+
         display_name = name.replace("#", "")
-        if len(display_name) > 12:
-            display_name = display_name[:11] + ".."
-        
+        if len(display_name) > 10:
+            display_name = display_name[:9] + ".."
+
         self.workflow_canvas.create_text(
-            x + 30, y + h // 2, text=display_name,
+            x + 10, y + h // 2, text=display_name,
             fill=PCB_COLORS["text"], font=("Segoe UI", 9),
             anchor="w", tags=(tag, "pcb_node", "pcb_text")
         )
-        
-        # 右側時間標籤 (GitHub Actions 風格)
+
         time_text = node.get("duration", "")
         if time_text:
             self.workflow_canvas.create_text(
@@ -6162,20 +6395,6 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
                 fill="#8b949e", font=("Segoe UI", 8),
                 anchor="e", tags=(tag, "pcb_node", "pcb_time")
             )
-        
-        # 輸入連接埠
-        self.workflow_canvas.create_oval(
-            x - 4, icon_y - 4, x + 4, icon_y + 4,
-            fill="#161b22", outline=style["border"], width=2,
-            tags=(tag, "pcb_node", "pcb_port")
-        )
-        
-        # 輸出連接埠
-        self.workflow_canvas.create_oval(
-            x + w - 4, icon_y - 4, x + w + 4, icon_y + 4,
-            fill="#161b22", outline=style["border"], width=2,
-            tags=(tag, "pcb_node", "pcb_port")
-        )
         
         # 綁定事件
         self.workflow_canvas.tag_bind(tag, "<Enter>",
@@ -6351,7 +6570,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             
             self.workflow_canvas.create_rectangle(
                 min_x, min_y, max_x, max_y,
-                outline=group["color"], width=2, fill="", dash=(4, 2),
+                outline=group["color"], width=1, fill="", dash=(4, 2),
                 tags=("pcb_group",)
             )
             self.workflow_canvas.create_text(
@@ -7093,6 +7312,10 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             self.grid_frame.pack(fill="both", expand=True)
             self.grid_mode = True
         else:
+            if self._grid_loading:
+                self.grid_mode_var.set(True)
+                self._update_status("網格仍在載入，完成後再切回文字模式。", "warning")
+                return
             # 從網格儲存數據到文字編輯器
             self._save_grid_to_text()
             
@@ -7189,7 +7412,14 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         self._sync_and_reload()
 
     def _add_grid_row(self, data, index=None, is_add_row=False):
-        row_frame = tk.Frame(self.grid_inner, bd=1, relief="solid", highlightthickness=0)
+        row_frame = tk.Frame(
+            self.grid_inner,
+            bd=0,
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground="#343438",
+            highlightcolor=MIMIC_COLORS["primary"],
+        )
         
         # 類別高亮系統 (VS Code 語法高亮前景配色)
         fg_colors = {
@@ -7209,30 +7439,43 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         
         # 1. 最左邊拖曳手把 Grip (彩色的功能提示手把)
         if is_add_row:
-            grip_label = tk.Label(row_frame, text="   ", bg=row_bg, fg=row_fg, font=font_tuple(10, "bold"), width=3)
+            grip_label = tk.Label(row_frame, text=" ", bg=row_bg, fg=row_fg, font=font_tuple(10, "bold"), width=2)
         else:
-            grip_label = tk.Label(row_frame, text="☰", bg=row_bg, fg=row_fg, font=font_tuple(10, "bold"), cursor="fleur", width=3)
-        grip_label.pack(side="left", padx=5)
+            grip_label = tk.Label(row_frame, text="☰", bg=row_bg, fg=row_fg, font=font_tuple(10, "bold"), cursor="fleur", width=2)
+        grip_label.pack(side="left", padx=2)
         
         # 2. 類別下拉
         cat_var = tk.StringVar(value=category)
-        cat_combo = ttk.Combobox(row_frame, textvariable=cat_var, values=["影像辨識", "滑鼠鍵盤", "流程控制", "註解", "空白"], width=10, state="readonly", font=font_tuple(9))
-        cat_combo.pack(side="left", padx=5, pady=5)
+        cat_combo = ttk.Combobox(row_frame, textvariable=cat_var, values=["影像辨識", "滑鼠鍵盤", "流程控制", "變數系統", "註解", "空白"], width=10, state="readonly", font=font_tuple(9))
+        cat_combo.pack(side="left", padx=2, pady=1)
         if is_add_row:
             cat_combo.configure(state="disabled")
         
         # 3. 參數框
         param_frame = tk.Frame(row_frame, bg=row_bg)
-        param_frame.pack(side="left", fill="x", expand=True, padx=5)
+        param_frame.pack(side="left", fill="x", expand=True, padx=2)
         
         # 4. 後置延遲
         delay_label = tk.Label(row_frame, text="延遲", bg=row_bg, fg="#d4d4d4", font=font_tuple(9))
-        delay_label.pack(side="left", padx=(5, 2))
+        delay_label.pack(side="left", padx=(2, 1))
         
         delay_var = tk.StringVar(value=str(data.get("delay", 0)))
-        delay_entry = tk.Entry(row_frame, textvariable=delay_var, width=5, justify="center", font=font_tuple(9),
-                               bg="#1e1e1e", fg="#ffffff", insertbackground="#ffffff", bd=1, relief="solid", highlightthickness=0)
-        delay_entry.pack(side="left", padx=2)
+        delay_entry = tk.Entry(
+            row_frame,
+            textvariable=delay_var,
+            width=5,
+            justify="center",
+            font=font_tuple(9),
+            bg="#1e1e1e",
+            fg="#ffffff",
+            insertbackground="#ffffff",
+            bd=0,
+            relief="flat",
+            highlightthickness=1,
+            highlightbackground="#3c3c3c",
+            highlightcolor=MIMIC_COLORS["primary"],
+        )
+        delay_entry.pack(side="left", padx=1)
         if is_add_row:
             delay_entry.configure(state="disabled")
         else:
@@ -7240,30 +7483,16 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             delay_entry.bind("<Return>", lambda e: self._sync_and_reload())
         
         ms_label = tk.Label(row_frame, text="ms", bg=row_bg, fg="#d4d4d4", font=font_tuple(9))
-        ms_label.pack(side="left", padx=2)
-        
-                # 4.5 行內備註
-        remark_label = tk.Label(row_frame, text="備註", bg=row_bg, fg="#d4d4d4", font=("Microsoft JhengHei", 9))
-        remark_label.pack(side="left", padx=(10, 2))
-        
-        remark_var = tk.StringVar(value=data.get("inline_comment", ""))
-        remark_entry = tk.Entry(row_frame, textvariable=remark_var, width=15, font=("Microsoft JhengHei", 9),
-                               bg="#1e1e1e", fg="#39FF14", insertbackground="#ffffff", bd=1, relief="solid", highlightthickness=0)
-        remark_entry.pack(side="left", fill="x", expand=True, padx=2)
-        if is_add_row:
-            remark_entry.configure(state="disabled")
-        else:
-            remark_entry.bind("<FocusOut>", lambda e: self._sync_and_reload())
-            remark_entry.bind("<Return>", lambda e: self._sync_and_reload())
+        ms_label.pack(side="left", padx=1)
             
         # 5. 右側控制區
         # 5. 右側控制區 (原本動作的最右邊只保留"x"的關閉按鈕，特殊新增列只保留"+"按鈕)
         right_btn_frame = tk.Frame(row_frame, bg=row_bg)
-        right_btn_frame.pack(side="right", padx=5)
+        right_btn_frame.pack(side="right", padx=2)
         
         time_var = tk.StringVar(value=data.get("timestamp", "0s000"))
-        time_label = tk.Label(right_btn_frame, text=f"T={time_var.get()}", bg=row_bg, fg=row_fg, width=10, font=font_tuple(9, monospace=True))
-        time_label.pack(side="right", padx=5)
+        time_label = tk.Label(right_btn_frame, text=f"T={time_var.get()}", bg=row_bg, fg=row_fg, width=9, font=font_tuple(9, monospace=True))
+        time_label.pack(side="right", padx=2)
         
         row_data = {
             "frame": row_frame,
@@ -7271,12 +7500,16 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             "category_combo": cat_combo,
             "param_frame": param_frame,
             "delay_var": delay_var,
-            "remark_var": remark_var,
             "time_var": time_var,
             "time_label": time_label,
             "grip_label": grip_label,
             "is_add_row": is_add_row,
-            "widgets_to_bg": [row_frame, right_btn_frame, delay_label, ms_label, remark_label, time_label, param_frame, grip_label]
+            "source_line": data.get("_source_line"),
+            "source_snapshot": data.get("_source_snapshot"),
+            "preserved_lines_before": data.get("_preserved_lines_before", []),
+            "preserved_lines_after": data.get("_preserved_lines_after", []),
+            "preserved_trajectory_lines_after": data.get("_preserved_trajectory_lines_after", []),
+            "widgets_to_bg": [row_frame, right_btn_frame, delay_label, ms_label, time_label, param_frame, grip_label]
         }
         
         if is_add_row:
@@ -7315,7 +7548,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         self._update_param_widgets(row_data, category, data)
         
         if index is None:
-            row_frame.pack(fill="x", padx=5, pady=2, anchor="w")
+            row_frame.pack(fill="x", padx=1, pady=1, anchor="w")
             self.grid_rows.append(row_data)
         else:
             self.grid_rows.insert(index, row_data)
@@ -7526,7 +7759,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         for r in self.grid_rows:
             r['frame'].pack_forget()
         for r in self.grid_rows:
-            r['frame'].pack(fill="x", padx=5, pady=2, anchor="w")
+            r['frame'].pack(fill="x", padx=1, pady=1, anchor="w")
             
     def _delete_grid_row(self, row_data):
         row_data['frame'].destroy()
@@ -7542,38 +7775,106 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         self._sync_and_reload()
 
     def _load_text_to_grid(self):
+        self._cancel_grid_load()
         for r in self.grid_rows:
             r['frame'].destroy()
         self.grid_rows.clear()
-        
-        text = self.text_editor.get("1.0", "end")
-        lines = text.splitlines()
-        
-        for line in lines:
-            line = line.strip()
-            if not line:
+
+        row_specs = []
+        source_content = self.text_editor.get("1.0", "end-1c")
+        source_lines = source_content.split("\n")
+        self._grid_source_trailing_newline = source_content.endswith("\n")
+        pending_blank_lines = []
+        self._refresh_trajectory_display(fold_all=self.simplify_display_var.get())
+        hidden_lines = set()
+        preserved_after = {}
+        if self.simplify_display_var.get():
+            for start_line, end_line in self._trajectory_ranges.items():
+                if self.trajectory_fold_state.get(start_line):
+                    preserved_after[start_line] = source_lines[start_line:end_line - 1]
+                    hidden_lines.update(range(start_line + 1, end_line))
+
+        try:
+            from parser.command_lang import translate_script_line_to_canonical
+        except ImportError:
+            translate_script_line_to_canonical = lambda value: value
+
+        for line_number, line in enumerate(source_lines, start=1):
+            if self._grid_source_trailing_newline and line_number == len(source_lines):
                 continue
-            data = self._parse_line_to_data(line)
-            
-            # 智慧收合邏輯 (Smart Collapse):
-            # 如果解析出來是純粹的「延遲等待」，且上一列有意義(非空白)且延遲為 0，則收合進上一列
-            if data["category"] == "流程控制" and data["sub_action"] == "延遲等待":
-                if len(self.grid_rows) > 0:
-                    prev_row = self.grid_rows[-1]
-                    if prev_row["category_var"].get() not in ["空白", "註解"]:
-                        prev_delay = prev_row["delay_var"].get()
-                        if prev_delay == "" or prev_delay == "0":
-                            prev_row["delay_var"].set(str(data["delay"]))
-                            continue  # 成功收合，不新增此列
-                            
-            self._add_grid_row(data)
-            
-        # 如果目前沒有任何指令，預設新增一行可編輯的空白行，避免第一行只剩下無法編輯的 "+" 列
-        if len(self.grid_rows) == 0:
-            self._add_grid_row({"category": "空白", "sub_action": "", "target": "", "delay": 0, "timestamp": "0s000"})
-            
-        # 永遠在最後面新增一個「新動作的下一個空行」作為新增按鈕列
+            if line_number in hidden_lines:
+                continue
+            if not line.strip():
+                pending_blank_lines.append(line)
+                continue
+            parsed_line = translate_script_line_to_canonical(line.strip())
+            data = self._parse_line_to_data(parsed_line)
+            data["_source_line"] = line
+            data["_source_snapshot"] = (
+                data["category"], data["sub_action"], data["target"], str(data["delay"])
+            )
+            if line_number in preserved_after:
+                data["_preserved_trajectory_lines_after"] = preserved_after[line_number]
+            data["_preserved_lines_before"] = pending_blank_lines
+            pending_blank_lines = []
+
+            row_specs.append(data)
+
+        if not row_specs:
+            row_specs.append({
+                "category": "空白", "sub_action": "", "target": "", "delay": 0,
+                "timestamp": "0s000", "_preserved_lines_before": pending_blank_lines,
+            })
+        elif pending_blank_lines:
+            row_specs[-1].setdefault("_preserved_lines_after", []).extend(pending_blank_lines)
+
+        self._grid_load_generation += 1
+        self._grid_load_specs = row_specs
+        self._grid_load_index = 0
+        self._grid_loading = True
+        self.simplify_check.configure(state="disabled")
+        self.eng_mode_check.configure(state="disabled")
+        self.grid_loading_overlay.place(relx=0, rely=0, relwidth=1, relheight=1)
+        self.grid_loading_overlay.lift()
+        self._render_grid_load_chunk(self._grid_load_generation)
+
+    def _render_grid_load_chunk(self, generation):
+        if generation != self._grid_load_generation or not self._grid_loading or not self.winfo_exists():
+            return
+
+        chunk_end = min(self._grid_load_index + 40, len(self._grid_load_specs))
+        while self._grid_load_index < chunk_end:
+            self._add_grid_row(self._grid_load_specs[self._grid_load_index])
+            self._grid_load_index += 1
+
+        if self._grid_load_index < len(self._grid_load_specs):
+            self._grid_load_after_id = self.after(1, lambda: self._render_grid_load_chunk(generation))
+            return
+
         self._add_grid_row({"category": "空白", "sub_action": "", "target": "", "delay": 0, "timestamp": "0s000"}, is_add_row=True)
+        self._grid_loading = False
+        self._grid_load_after_id = None
+        self.simplify_check.configure(state="normal")
+        self.eng_mode_check.configure(state="normal")
+        self.grid_loading_overlay.place_forget()
+
+    def _cancel_grid_load(self):
+        if self._grid_load_after_id is not None:
+            try:
+                self.after_cancel(self._grid_load_after_id)
+            except tk.TclError:
+                pass
+        self._grid_load_after_id = None
+        self._grid_load_generation += 1
+        self._grid_loading = False
+        self._grid_load_specs = []
+        self._grid_load_index = 0
+        if hasattr(self, "simplify_check") and self.simplify_check.winfo_exists():
+            self.simplify_check.configure(state="normal")
+        if hasattr(self, "eng_mode_check") and self.eng_mode_check.winfo_exists():
+            self.eng_mode_check.configure(state="normal")
+        if hasattr(self, "grid_loading_overlay") and self.grid_loading_overlay.winfo_exists():
+            self.grid_loading_overlay.place_forget()
 
     def _save_grid_to_text(self):
         lines = []
@@ -7582,12 +7883,21 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         for r in self.grid_rows:
             if r.get("is_add_row"):
                 continue
+            lines.extend(line + "\n" for line in r.get("preserved_lines_before", []))
             cat = r["category_var"].get()
             sub = r["sub_var"].get() if "sub_var" in r else ""
             target = r["target_var"].get() if "target_var" in r else ""
             delay = r["delay_var"].get()
             
             delay_ms = int(delay) if delay.isdigit() else 0
+
+            current_snapshot = (cat, sub, target, str(delay))
+            if r.get("source_line") is not None and current_snapshot == r.get("source_snapshot"):
+                lines.append(r["source_line"] + "\n")
+                lines.extend(source_line + "\n" for source_line in r.get("preserved_trajectory_lines_after", []))
+                lines.extend(line + "\n" for line in r.get("preserved_lines_after", []))
+                current_time_ms += delay_ms
+                continue
             
             # 將累加毫秒數轉換為 XsXXX 格式
             sec = current_time_ms // 1000
@@ -7595,9 +7905,11 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             t_val = f"{sec}s{ms:03d}"
             
             if cat == "空白":
+                lines.extend(line + "\n" for line in r.get("preserved_lines_after", []))
                 continue
             elif cat == "註解":
                 lines.append(f"#{target}\n")
+                lines.extend(line + "\n" for line in r.get("preserved_lines_after", []))
                 continue
                 
             action_line = ""
@@ -7643,11 +7955,14 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
                 if "T=" not in action_line:
                     action_line += f", T={t_val}"
                 lines.append(action_line + "\n")
+            lines.extend(line + "\n" for line in r.get("preserved_lines_after", []))
                 
             current_time_ms += delay_ms
             
-        self.text_editor.delete("1.0", "end")
-        self.text_editor.insert("1.0", "".join(lines))
+        content = "".join(lines)
+        if not getattr(self, "_grid_source_trailing_newline", True) and content.endswith("\n"):
+            content = content[:-1]
+        self._replace_editor_text(content)
 
 
 
@@ -8169,11 +8484,11 @@ class ImageGalleryViewer(tk.Toplevel):
         set_window_icon(self)
         self.protocol("WM_DELETE_WINDOW", self._on_gallery_closing)
         
-        try:
-            base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-            self.images_root = os.path.join(base_dir, "scripts", "images")
-        except:
-            self.images_root = os.path.join("scripts", "images")
+        self.images_root = getattr(self.editor, "images_dir", None)
+        if not self.images_root:
+            parent_script_dir = getattr(getattr(self.editor, "parent", None), "script_dir", None)
+            base_script_dir = parent_script_dir or os.path.join(os.getcwd(), "scripts")
+            self.images_root = os.path.join(base_script_dir, "images")
             
         if not os.path.exists(self.images_root):
             os.makedirs(self.images_root, exist_ok=True)
@@ -8186,12 +8501,12 @@ class ImageGalleryViewer(tk.Toplevel):
         self.thumbnails = [] 
         
         import concurrent.futures
-        self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=4)
+        self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
         self.load_id = 0
         
         # 主框架
         main_frame = tk.Frame(self, bg="#1e1e1e")
-        main_frame.pack(fill="both", expand=True, padx=10, pady=10)
+        main_frame.pack(fill="both", expand=True, padx=1, pady=(0, 1))
         
         # 建立 Grid 版面的 20% / 80% 左右分割
         main_frame.columnconfigure(0, weight=2)
@@ -8200,42 +8515,43 @@ class ImageGalleryViewer(tk.Toplevel):
         
         # 左側面板
         left_panel = tk.Frame(main_frame, bg="#252526")
-        left_panel.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
+        left_panel.grid(row=0, column=0, sticky="nsew", padx=(0, 1))
         
         # 搜尋圖片
-        tk.Label(left_panel, text="搜尋圖片:", bg="#252526", fg="#ffffff", font=font_tuple(10)).pack(anchor="w", padx=10, pady=(10, 5))
+        tk.Label(left_panel, text="搜尋圖片:", bg="#252526", fg="#ffffff", font=font_tuple(10)).pack(anchor="w", padx=1, pady=(0, 1))
         self.search_var = tk.StringVar()
         self.search_var.trace("w", lambda name, index, mode: self._load_images())
         search_entry = tk.Entry(left_panel, textvariable=self.search_var, bg="#3c3c3c", fg="#ffffff", insertbackground="white")
-        search_entry.pack(fill="x", padx=10, pady=(0, 15))
+        search_entry.pack(fill="x", padx=1, pady=(0, 1))
         
         # 分類資料夾
         folder_header = tk.Frame(left_panel, bg="#252526")
-        folder_header.pack(fill="x", padx=10, pady=(0, 5))
+        folder_header.pack(fill="x", padx=1, pady=(0, 1))
         tk.Label(folder_header, text="分類資料夾:", bg="#252526", fg="#ffffff", font=font_tuple(10)).pack(side="left")
         
         add_folder_btn = tb.Button(folder_header, text="＋", bootstyle="success", command=self._create_folder, padding=(2,0))
         add_folder_btn.pack(side="right")
         
         self.folder_listbox = tk.Listbox(left_panel, bg="#3c3c3c", fg="#ffffff", selectbackground="#094771", highlightthickness=0, borderwidth=1, height=10)
-        self.folder_listbox.pack(fill="both", expand=True, padx=10, pady=(0, 15))
+        self.folder_listbox.pack(fill="both", expand=True, padx=1, pady=(0, 1))
         self.folder_listbox.bind("<<ListboxSelect>>", self._on_folder_select)
+        self.folder_listbox.bind("<Button-3>", self._on_folder_right_click)
         
         # 重新命名
-        tk.Label(left_panel, text="重新命名 (選取圖片):", bg="#252526", fg="#ffffff", font=font_tuple(10)).pack(anchor="w", padx=10, pady=(0, 5))
+        tk.Label(left_panel, text="重新命名 (選取圖片):", bg="#252526", fg="#ffffff", font=font_tuple(10)).pack(anchor="w", padx=1, pady=(0, 1))
         self.selected_img_name_var = tk.StringVar(value="未選擇")
-        tk.Label(left_panel, textvariable=self.selected_img_name_var, bg="#252526", fg="#aaaaaa", font=font_tuple(9)).pack(anchor="w", padx=10, pady=(0, 5))
+        tk.Label(left_panel, textvariable=self.selected_img_name_var, bg="#252526", fg="#aaaaaa", font=font_tuple(9)).pack(anchor="w", padx=1, pady=(0, 1))
         
         self.rename_var = tk.StringVar()
         rename_entry = tk.Entry(left_panel, textvariable=self.rename_var, bg="#3c3c3c", fg="#ffffff", insertbackground="white")
-        rename_entry.pack(fill="x", padx=10, pady=(0, 5))
+        rename_entry.pack(fill="x", padx=1, pady=(0, 1))
         
         rename_btn = tb.Button(left_panel, text="確認修改", bootstyle="warning", command=self._rename_image)
-        rename_btn.pack(fill="x", padx=10, pady=(0, 15))
+        rename_btn.pack(fill="x", padx=1, pady=(0, 1))
         
-        self.auto_close_var = tk.BooleanVar(value=False)
+        self.auto_close_var = tk.BooleanVar(value=True)
         auto_close_cb = tb.Checkbutton(left_panel, text="點擊自動關閉", variable=self.auto_close_var, bootstyle="round-toggle")
-        auto_close_cb.pack(anchor="w", padx=10, pady=(0, 10))
+        auto_close_cb.pack(anchor="w", padx=1, pady=(0, 1))
         
         def _open_gallery_folder():
             import os
@@ -8243,7 +8559,7 @@ class ImageGalleryViewer(tk.Toplevel):
                 os.startfile(self.images_root)
         
         open_folder_btn = tb.Button(left_panel, text="圖庫資料夾", bootstyle="info", command=_open_gallery_folder)
-        open_folder_btn.pack(fill="x", side="bottom", padx=10, pady=(0, 15))
+        open_folder_btn.pack(fill="x", side="bottom", padx=1, pady=(1, 0))
         
         # 右側面板
         right_panel = tk.Frame(main_frame, bg="#1e1e1e")
@@ -8251,7 +8567,7 @@ class ImageGalleryViewer(tk.Toplevel):
         
         # 排序控制區
         sort_frame = tk.Frame(right_panel, bg="#1e1e1e")
-        sort_frame.pack(side="top", fill="x", pady=(0, 5))
+        sort_frame.pack(side="top", fill="x", pady=(0, 1))
         
         self.sort_by = "time"
         self.sort_asc = False
@@ -8262,21 +8578,47 @@ class ImageGalleryViewer(tk.Toplevel):
                 self.sort_asc = sort_cfg.get('asc', False)
         except: pass
         
-        tk.Label(sort_frame, text="檢視方式:", bg="#1e1e1e", fg="#ffffff", font=font_tuple(10)).pack(side="left", padx=(5, 5))
-        self.btn_sort_time = tb.Button(sort_frame, text="時間順序 ↑" if self.sort_asc else "時間順序 ↓", bootstyle="primary" if self.sort_by=="time" else "secondary", command=lambda: self._toggle_sort("time"))
-        self.btn_sort_time.pack(side="left", padx=5)
-        self.btn_sort_name = tb.Button(sort_frame, text="命名 ↑" if self.sort_asc else "命名 ↓", bootstyle="primary" if self.sort_by=="name" else "secondary", command=lambda: self._toggle_sort("name"))
-        self.btn_sort_name.pack(side="left", padx=5)
-        
-        self.confirm_move_btn = tb.Button(sort_frame, text="確認移動", bootstyle="success", state="disabled", command=self._confirm_batch_move)
-        self.confirm_move_btn.pack(side="right", padx=5)
-        
-        self.batch_move_btn = tb.Button(sort_frame, text="批次移動", bootstyle="primary", command=self._toggle_batch_mode)
-        self.batch_move_btn.pack(side="right", padx=5)
+        self.btn_sort_time = tb.Button(sort_frame, text="時間順序", bootstyle="primary" if self.sort_by=="time" else "secondary", command=lambda: self._toggle_sort("time"))
+        self.btn_sort_time.pack(side="left", padx=(0, 1))
+        self.btn_sort_name = tb.Button(sort_frame, text="命名", bootstyle="primary" if self.sort_by=="name" else "secondary", command=lambda: self._toggle_sort("name"))
+        self.btn_sort_name.pack(side="left", padx=(0, 1))
+
+        gallery_style = tb.Style()
+        gallery_button_styles = {
+            "GalleryConfirm.TButton": MIMIC_COLORS["success"],
+            "GalleryMove.TButton": MIMIC_COLORS["primary"],
+            "GalleryDelete.TButton": MIMIC_COLORS["danger"],
+            "GallerySelected.TButton": MIMIC_COLORS["warning"],
+        }
+        for style_name, color in gallery_button_styles.items():
+            gallery_style.configure(
+                style_name,
+                font=font_tuple(9),
+                padding=(2, 1),
+                foreground=MIMIC_COLORS["foreground"],
+                background=color,
+                bordercolor=color,
+                borderwidth=0,
+                relief="flat",
+            )
+            gallery_style.map(
+                style_name,
+                foreground=[("disabled", "#888888"), ("!disabled", MIMIC_COLORS["foreground"])],
+                background=[("pressed", color), ("active", color)],
+            )
+
+        self.confirm_move_btn = tb.Button(sort_frame, text="確認", width=8, style="GalleryConfirm.TButton", state="disabled", command=self._confirm_batch_move)
+        self.confirm_move_btn.pack(side="right", padx=0)
+
+        self.batch_move_btn = tb.Button(sort_frame, text="移動", width=8, style="GalleryMove.TButton", command=self._toggle_batch_mode)
+        self.batch_move_btn.pack(side="right", padx=(0, 1))
+
+        self.batch_delete_btn = tb.Button(sort_frame, text="刪除", width=8, style="GalleryDelete.TButton", command=self._toggle_batch_delete_mode)
+        self.batch_delete_btn.pack(side="right", padx=(0, 1))
         
         self.status_var = tk.StringVar(value="等待指示 | 左鍵點擊複製指令")
         status_label = tk.Label(right_panel, textvariable=self.status_var, bg="#1e1e1e", fg="#4CAF50", font=font_tuple(10))
-        status_label.pack(side="bottom", fill="x", pady=(5, 0))
+        status_label.pack(side="bottom", fill="x", pady=(1, 0))
         
         self.canvas = tk.Canvas(right_panel, bg="#1e1e1e", highlightthickness=0)
         self.canvas.pack(side="left", fill="both", expand=True)
@@ -8303,11 +8645,8 @@ class ImageGalleryViewer(tk.Toplevel):
             # 預設: 名稱排序預設為順序(A->Z)，時間排序預設為由新到舊(降冪)
             self.sort_asc = True if sort_type == "name" else False
             
-        time_text = "時間順序 ↑" if (self.sort_by=="time" and self.sort_asc) else "時間順序 ↓"
-        name_text = "命名 ↑" if (self.sort_by=="name" and self.sort_asc) else "命名 ↓"
-        
-        self.btn_sort_time.configure(text=time_text, bootstyle="primary" if self.sort_by=="time" else "secondary")
-        self.btn_sort_name.configure(text=name_text, bootstyle="primary" if self.sort_by=="name" else "secondary")
+        self.btn_sort_time.configure(text="時間順序", bootstyle="primary" if self.sort_by=="time" else "secondary")
+        self.btn_sort_name.configure(text="命名", bootstyle="primary" if self.sort_by=="name" else "secondary")
         
         try:
             if hasattr(self.editor, 'parent') and hasattr(self.editor.parent, 'user_config'):
@@ -8343,6 +8682,82 @@ class ImageGalleryViewer(tk.Toplevel):
                 os.makedirs(new_path)
                 self.db.sync_directory(self.images_root)
         self._load_directories()
+
+    def _on_folder_right_click(self, event):
+        index = self.folder_listbox.nearest(event.y)
+        bounds = self.folder_listbox.bbox(index) if index >= 0 else None
+        if not bounds or not bounds[1] <= event.y < bounds[1] + bounds[3]:
+            return "break"
+        folder_name = self.folder_listbox.get(index)
+        if folder_name == "全部圖片":
+            return "break"
+        self.folder_listbox.selection_clear(0, "end")
+        self.folder_listbox.selection_set(index)
+        self._context_folder = folder_name
+
+        menu = tk.Menu(self, tearoff=0)
+        menu.add_command(label="重新命名", command=self._rename_folder)
+        menu.add_command(label="刪除", command=self._delete_folder)
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+        return "break"
+
+    def _rename_folder(self):
+        from tkinter import simpledialog
+
+        old_name = getattr(self, "_context_folder", "")
+        if not old_name:
+            return
+        new_name = simpledialog.askstring("重新命名資料夾", "請輸入新的資料夾名稱:", initialvalue=old_name, parent=self)
+        if not new_name:
+            return
+        new_name = new_name.strip()
+        if not new_name or new_name in {".", ".."} or "/" in new_name or "\\" in new_name:
+            self.status_var.set("資料夾名稱無效。")
+            return
+
+        source = os.path.join(self.images_root, old_name)
+        destination = os.path.join(self.images_root, new_name)
+        if os.path.exists(destination):
+            self.status_var.set("同名資料夾已存在。")
+            return
+        try:
+            os.rename(source, destination)
+            if self.current_folder == old_name:
+                self.current_folder = new_name
+            if getattr(self, "target_move_folder", None) == old_name:
+                self.target_move_folder = new_name
+            self.db.sync_directory(self.images_root)
+            self._load_directories()
+            self._load_images()
+            self.status_var.set(f"資料夾已重新命名為「{new_name}」。")
+        except OSError as exc:
+            self.status_var.set(f"重新命名資料夾失敗：{exc}")
+
+    def _delete_folder(self):
+        import shutil
+
+        folder_name = getattr(self, "_context_folder", "")
+        if not folder_name or folder_name == "全部圖片":
+            return
+        root_path = os.path.abspath(self.images_root)
+        folder_path = os.path.abspath(os.path.join(root_path, folder_name))
+        if os.path.commonpath((root_path, folder_path)) != root_path or folder_path == root_path:
+            return
+        try:
+            shutil.rmtree(folder_path)
+            if self.current_folder == folder_name or self.current_folder.startswith(folder_name + os.sep):
+                self.current_folder = ""
+            if getattr(self, "target_move_folder", None) == folder_name:
+                self.target_move_folder = None
+            self.db.sync_directory(self.images_root)
+            self._load_directories()
+            self._load_images()
+            self.status_var.set(f"資料夾「{folder_name}」已刪除。")
+        except OSError as exc:
+            self.status_var.set(f"刪除資料夾失敗：{exc}")
                 
     def _update_batch_ui(self):
         is_batch = getattr(self, "is_batch_mode", False)
@@ -8358,25 +8773,53 @@ class ImageGalleryViewer(tk.Toplevel):
                 frame.configure(bg="#2d2d2d", bd=1)
 
     def _toggle_batch_mode(self):
-        self.is_batch_mode = not getattr(self, "is_batch_mode", False)
-        if self.is_batch_mode:
-            self.batch_move_btn.configure(bootstyle="warning", text="取消批次")
-            self.confirm_move_btn.configure(state="normal")
-            self.selected_batch_images = set()
-            self.target_move_folder = None
-            self.status_var.set("進入批次模式，請點擊右側圖片選取，並點選左側目標資料夾。")
+        self._toggle_batch_action("move")
+
+    def _toggle_batch_delete_mode(self):
+        self._toggle_batch_action("delete")
+
+    def _toggle_batch_action(self, action):
+        if getattr(self, "batch_action", None) == action:
+            action = None
+        self.batch_action = action
+        self.is_batch_mode = action is not None
+        self.selected_batch_images = set()
+        self.target_move_folder = None
+        self.confirm_move_btn.configure(state="normal" if self.is_batch_mode else "disabled")
+        self.batch_move_btn.configure(style="GallerySelected.TButton" if action == "move" else "GalleryMove.TButton")
+        self.batch_delete_btn.configure(style="GallerySelected.TButton" if action == "delete" else "GalleryDelete.TButton")
+        if action == "move":
+            self.status_var.set("移動模式：選取圖片，再選擇左側目標資料夾並按「確認」。")
+        elif action == "delete":
+            self.status_var.set("刪除模式：選取圖片後按「確認」刪除。")
         else:
-            self.batch_move_btn.configure(bootstyle="primary", text="批次移動")
-            self.confirm_move_btn.configure(state="disabled")
-            self.selected_batch_images = set()
-            self.target_move_folder = None
-            self.status_var.set("已取消批次模式。")
+            self.status_var.set("已取消批次操作。")
         self._update_batch_ui()
 
     def _confirm_batch_move(self):
         if not self.selected_batch_images:
             from tkinter import messagebox
             messagebox.showwarning("警告", "尚未選取任何圖片！")
+            return
+        action = getattr(self, "batch_action", "move")
+        if action == "delete":
+            deleted_count = 0
+            errors = []
+            for image_path in list(self.selected_batch_images):
+                try:
+                    os.remove(image_path)
+                    deleted_count += 1
+                except OSError as exc:
+                    errors.append(str(exc))
+            result_message = f"已刪除 {deleted_count} 張圖片。" if not errors else f"已刪除 {deleted_count} 張圖片，另有 {len(errors)} 張失敗。"
+            self._toggle_batch_action(None)
+            self.status_var.set(result_message)
+            self.db.sync_directory(self.images_root)
+            self._load_directories()
+            self._load_images()
+            return
+
+        if action != "move":
             return
         if self.target_move_folder is None:
             from tkinter import messagebox
@@ -8398,14 +8841,10 @@ class ImageGalleryViewer(tk.Toplevel):
                 except Exception as e:
                     print(f"Failed to move {src_path}: {e}")
                     
-        self.status_var.set(f"成功移動了 {success_cnt} 張圖片到 [{self.target_move_folder or '全部圖片'}]。")
+        result_message = f"成功移動了 {success_cnt} 張圖片到 [{self.target_move_folder or '全部圖片'}]。"
         
-        # 退出批次模式
-        self.batch_move_btn.configure(bootstyle="primary", text="批次移動")
-        self.confirm_move_btn.configure(state="disabled")
-        self.is_batch_mode = False
-        self.selected_batch_images = set()
-        self.target_move_folder = None
+        self._toggle_batch_action(None)
+        self.status_var.set(result_message)
         self.folder_listbox.selection_clear(0, 'end')
         
         self.db.sync_directory(self.images_root)
@@ -8416,9 +8855,9 @@ class ImageGalleryViewer(tk.Toplevel):
         selection = self.folder_listbox.curselection()
         if selection:
             item = self.folder_listbox.get(selection[0])
-            if getattr(self, "is_batch_mode", False):
+            if getattr(self, "batch_action", None) == "move":
                 self.target_move_folder = "" if item == "全部圖片" else item
-                self.status_var.set(f"批次目標設為 [{item}]，請點擊「確認移動」。")
+                self.status_var.set(f"移動目標設為 [{item}]，請按「確認」。")
                 return
                 
             if item == "全部圖片":
@@ -8455,6 +8894,9 @@ class ImageGalleryViewer(tk.Toplevel):
                 self.folder_listbox.insert(tk.END, folder)
                     
     def _load_images(self):
+        self.load_id += 1
+        current_load_id = self.load_id
+
         for widget in self.grid_frame.winfo_children():
             widget.destroy()
             
@@ -8487,11 +8929,9 @@ class ImageGalleryViewer(tk.Toplevel):
         max_cols = 4
         self.thumbnails = []
         
-        self.load_id += 1
-        current_load_id = self.load_id
-        
         cache_dir = os.path.join(self.images_root, ".thumbnails")
         os.makedirs(cache_dir, exist_ok=True)
+        thumbnail_jobs = []
         
         for f in files:
             try:
@@ -8499,7 +8939,7 @@ class ImageGalleryViewer(tk.Toplevel):
                 
                 frame = tk.Frame(self.grid_frame, bg="#2d2d2d", padx=5, pady=5, bd=1, relief="solid")
                 frame.img_path = img_path
-                frame.grid(row=row, column=col, padx=10, pady=10, sticky="nsew")
+                frame.grid(row=row, column=col, padx=(0, 1), pady=(0, 1), sticky="nsew")
                 
                 # Placeholder Label
                 img_lbl = tk.Label(frame, text="Loading...", bg="#1e1e1e", fg="#888888", width=15, height=7, cursor="hand2")
@@ -8524,23 +8964,32 @@ class ImageGalleryViewer(tk.Toplevel):
                         self._update_batch_ui()
                         return
                         
-                    cmd = f">圖>{os.path.splitext(fname)[0]}, T=0s000\n>點>{os.path.splitext(fname)[0]}, T=1s500"
+                    image_name = os.path.splitext(fname)[0]
+                    cmd = f">辨識>{image_name}, T=0s000\n>左鍵點擊>{image_name}, T=0s000"
                     self.clipboard_clear()
                     self.clipboard_append(cmd)
-                    self.status_var.set(f"已複製: >圖>{os.path.splitext(fname)[0]}... (共2行)")
+                    self.status_var.set(f"已複製: >辨識>{image_name}... (共2行)")
                     self.selected_img_name_var.set(fname)
                     self.selected_image_path = fpath
                     if self.auto_close_var.get():
                         self._on_gallery_closing()
                     else:
                         self.after(3000, lambda: self.status_var.set("等待指示 | 左鍵點擊複製指令"))
+
+                def on_right_click(event, fpath=img_path):
+                    self.selected_image_path = fpath
+                    self.selected_img_name_var.set(os.path.basename(fpath))
+                    self.editor._edit_existing_image_sound(fpath)
+                    return "break"
                 
                 img_lbl.bind("<Button-1>", on_click)
                 name_lbl.bind("<Button-1>", on_click)
                 frame.bind("<Button-1>", on_click)
+                img_lbl.bind("<Button-3>", on_right_click)
+                name_lbl.bind("<Button-3>", on_right_click)
+                frame.bind("<Button-3>", on_right_click)
                 
-                # Submit thumbnail load to background
-                self.executor.submit(self._load_single_thumbnail, f, img_path, img_lbl, current_load_id, cache_dir)
+                thumbnail_jobs.append((f, img_path, img_lbl))
                 
                 col += 1
                 if col >= max_cols:
@@ -8555,6 +9004,20 @@ class ImageGalleryViewer(tk.Toplevel):
         self._bind_mousewheel_recursive(self.canvas)
         self.grid_frame.update_idletasks()
         self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+
+        if thumbnail_jobs:
+            self.after(
+                50,
+                lambda jobs=thumbnail_jobs, load_id=current_load_id, path=cache_dir:
+                    self.executor.submit(self._load_thumbnail_queue, jobs, load_id, path)
+                if self.winfo_exists() and self.load_id == current_load_id else None,
+            )
+
+    def _load_thumbnail_queue(self, jobs, load_id, cache_dir):
+        for rel_path, img_path, img_lbl in jobs:
+            if self.load_id != load_id:
+                return
+            self._load_single_thumbnail(rel_path, img_path, img_lbl, load_id, cache_dir)
 
     def _load_single_thumbnail(self, rel_path, img_path, img_lbl, load_id, cache_dir):
         if self.load_id != load_id:

@@ -17,9 +17,17 @@ class ScheduleManager:
         self.schedules = {}  # {schedule_id: config}
         self.running = True
         self.last_trigger = {}  # 避免同一分鐘重複觸發 {schedule_id: "HH:MM"}
+        self._stop_event = threading.Event()
         self._thread = threading.Thread(target=self._check_loop, daemon=True)
+        self._thread.start()
         print("[OK] 排程管理器已啟動")
-        # Note: Thread is started by ChroLens_Mimic.py originally? Let's check.
+
+    def stop(self):
+        """停止排程輪詢並等待背景執行緒退出。"""
+        self.running = False
+        self._stop_event.set()
+        if self._thread.is_alive() and threading.current_thread() is not self._thread:
+            self._thread.join(timeout=1.0)
     
     def add_schedule(self, schedule_id, config):
         """
@@ -36,7 +44,7 @@ class ScheduleManager:
     
     def _check_loop(self):
         """背景執行緒 - 每 5 秒檢查一次排程時間（確保準時觸發）"""
-        while self.running:
+        while self.running and not self._stop_event.is_set():
             try:
                 now = datetime.datetime.now()
                 current_time = now.strftime("%H:%M")
@@ -68,7 +76,8 @@ class ScheduleManager:
             except Exception as e:
                 print(f"排程檢查錯誤: {e}")
             
-            time.sleep(5)  # 每 5 秒檢查一次（確保最多延遲 5 秒）
+            if self._stop_event.wait(5):
+                break
     
     def _trigger_script(self, script_file, callback):
         """觸發排程腳本 - 若有衝突則停止舊的"""

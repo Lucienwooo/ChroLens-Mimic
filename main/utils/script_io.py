@@ -154,6 +154,7 @@ def save_script_settings(path: str, settings: Dict[str, Any]) -> None:
         "random_interval": settings.get("random_interval", data["settings"].get("random_interval", False)),
         "script_hotkey": settings.get("script_hotkey", data["settings"].get("script_hotkey", "")),
         "script_actions": settings.get("script_actions", data["settings"].get("script_actions", [])),
+        "target_window": settings.get("target_window", data["settings"].get("target_window", "")),
         "window_info": settings.get("window_info", data["settings"].get("window_info", None))
     })
     

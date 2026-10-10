@@ -1,0 +1,30 @@
+- 2026-10-08 [ChroLens-Mimic] 修復打包與狀態機編輯器往返並歸檔孤立項目 | main/打包.bat、main/parser/editor_parser.py、backup/
+- 2026-10-08 [ChroLens-Mimic] 修復 AI 載入例外導致錄製器未初始化 | main/ChroLens_Mimic.py (_start_bg_load_libraries/_init_vde_and_models)
+- 2026-10-08 [ChroLens-Mimic] 修正腳本速度保存時不存在的視窗選擇器並保存/還原目標視窗 | main/ChroLens_Mimic.py、main/utils/script_io.py
+- 2026-10-08 [ChroLens-Mimic] 暫停智慧追蹤 Beta 獨立入口並統一日誌/群組佇列版面 | main/ChroLens_Mimic.py、backup/main/ChroLens_Mimic_before_tracking_ui_20261008.py
+- 2026-10-08 [ChroLens-Mimic] 重排導覽與狀態列並顯示重複次數、修正凍結版私有字型路徑 | main/ChroLens_Mimic.py (RecorderApp/_update_play_time)、main/utils/lang.py
+- 2026-10-08 [ChroLens-Mimic] 精簡狀態列與側欄、統一佇列版面/捲軸並同步腳本重複次數 | main/ChroLens_Mimic.py (RecorderApp/_update_repeat_count_label)、main/utils/lang.py
+- 2026-10-08 [ChroLens-Mimic] 固定座標欄寬避免 hover 推擠、狀態框與按鈕同高並移除水平捲軸 | main/ChroLens_Mimic.py (update_mouse_pos/RecorderApp UI)
+- 2026-10-08 [ChroLens-Mimic] 統一狀態欄框線與按鈕運行色彩、多語 pause/repeat 文案及腳本動態清除保護 | main/ChroLens_Mimic.py (RecorderApp UI/state), main/utils/lang.py
+- 2026-10-08 [ChroLens-Mimic] 調整狀態列與 compact 欄位、修復 OCR/transient 初始化並更新 About 贊助連結與依賴 | main/ChroLens_Mimic.py (RecorderApp UI), main/ui/text_script_editor.py (capture), main/vision/ocr_trigger.py (OCRTrigger), main/ui/about.py (show_about), requirements.txt, install_dependencies.bat
+- 2026-10-09 [ChroLens-Mimic] 擴大狀態列次數框、同步框線與參數尺寸，修正新腳本預設值並加入圖片辨識提示音 | main/ChroLens_Mimic.py (status/script selection), main/ui/text_script_editor.py (_create_custom_script), main/core/recorder.py (find_image_on_screen)
+- 2026-10-09 [ChroLens-Mimic] 預設開啟圖庫自動關閉並修正複製指令、壓縮狀態時間字串及整合參數欄樣式 | main/ui/text_script_editor.py (ImageGalleryViewer), main/ChroLens_Mimic.py (RecorderApp UI)
+- 2026-10-09 [ChroLens-Mimic] 延後非模態權限通知、調整狀態/腳本選單與開關群組，加入辨識提示音設定 | main/ChroLens_Mimic.py (RecorderApp UI), main/ui/text_script_editor.py (_show_name_and_preview_dialog), main/parser/editor_parser.py (_parse_image_command_to_json/_json_to_text), main/core/recorder.py (find_image_on_screen)
+- 2026-10-09 [ChroLens-Mimic] 對齊操作列左邊距、置中時間文字、統一開關群組尺寸並簡化權限通知為安全關閉提示 | main/ChroLens_Mimic.py (RecorderApp UI/_show_admin_warning/_resize_status_frames)
+- 2026-10-09 [ChroLens-Mimic] 移除啟動管理員檢查、置中次數列、統一命名/視窗群組並支援圖庫右鍵音效編輯及主程式 icon | main/ChroLens_Mimic.py (RecorderApp UI/delete_selected_script), main/ui/text_script_editor.py (ImageGalleryViewer/_show_name_and_preview_dialog), main/core/recorder.py (recognize_image default)
+- 2026-10-09 [ChroLens-Mimic] 延後重型模組與核心錄製器背景初始化，修正開關群組及日誌工具列版面 | main/ChroLens_Mimic.py (RecorderApp startup/UI)
+- 2026-10-09 [ChroLens-Mimic] 對齊日誌控制框、儲存群組、腳本下拉選單與狀態列高度 | main/ChroLens_Mimic.py (RecorderApp UI)
+- 2026-10-09 [ChroLens-Mimic] 統一參數群組間距與腳本重新命名間距，新增 MiniMode 位置記憶及群組外框 | main/ChroLens_Mimic.py (RecorderApp UI/toggle_mini_mode)
+- 2026-10-09 [ChroLens-Mimic] 統一上排按鈕間距、靠齊選擇視窗框並調整 MiniMode 圖示與座標外框 | main/ChroLens_Mimic.py (RecorderApp UI/update_mouse_pos/toggle_mini_mode)
+- 2026-10-09 [ChroLens-Mimic] 合併視窗名稱/選擇按鈕群組、對齊座標框與日誌高度並收緊開關/播放列間距 | main/ChroLens_Mimic.py (RecorderApp UI)
+- 2026-10-09 [ChroLens-Mimic] 收緊主畫面各列垂直間距並同步上移座標、日誌動態與群組播放按鈕列 | main/ChroLens_Mimic.py (RecorderApp UI)
+- 2026-10-09 [ChroLens-Mimic] 對齊日誌與佇列面板、將左/底/右內容邊界收至2px | main/ChroLens_Mimic.py (RecorderApp UI)
+- 2026-10-09 [ChroLens-Mimic] 調整主列左距與日誌/清單底邊、統一清除按鈕樣式並重排群組佇列狀態 | main/ChroLens_Mimic.py (RecorderApp UI), main/utils/lang.py (LANG_MAP)
+- 2026-10-09 [ChroLens-Mimic] 縮窄佇列暫停鈕、精準對齊日誌控制列並新增三列延伸空框 | main/ChroLens_Mimic.py (RecorderApp UI)
+- 2026-10-09 [ChroLens-Mimic] 將佇列狀態移入動態日誌、統一控制字級並將側欄/設定/編輯器/圖庫間距收至1px | main/ChroLens_Mimic.py (RecorderApp UI/_update_playlist_ui), main/ui/text_script_editor.py (TextCommandEditor/ImageGalleryViewer)
+- 2026-10-09 [ChroLens-Mimic] 調整命名預覽音效次數欄、圖庫批次刪移與資料夾右鍵操作、目標視窗選擇器及主畫面邊界 | main/ui/text_script_editor.py (ImageGalleryViewer/_show_name_and_preview_dialog), main/ui/window_selector.py (WindowSelectorDialog), main/ChroLens_Mimic.py (RecorderApp UI)
+- 2026-10-09 [ChroLens-Mimic] 修正 128px 多尺度/遮罩辨識、既有圖片改名同步指令並固定日誌/佇列版面 | main/vision/image_matcher.py (MultiScaleMatcher), main/core/recorder.py, main/ui/text_script_editor.py (ImageGalleryViewer), main/ChroLens_Mimic.py (RecorderApp UI)
+- 2026-10-09 [ChroLens-Mimic] 加入群組播放佇列完整時長估算與播放倒數 | main/ChroLens_Mimic.py (RecorderApp/_estimate_playlist_total_time/_update_play_time)
+- 2026-10-09 [ChroLens-Mimic] 修復目標視窗錄製事件遺失並調整主畫面、圖庫及鎖定確認 UI | main/core/recorder.py (recording), main/ChroLens_Mimic.py (stop_all/_wait_record_thread_finish/RecorderApp UI), main/ui/text_script_editor.py (ImageGalleryViewer/_show_name_and_preview_dialog)
+- 2026-10-09 [ChroLens-Mimic] 修復圖庫操作鈕首繪樣式、加入純顯示軌跡折疊並精簡網格與圖形編輯器 | main/ui/text_script_editor.py (ImageGalleryViewer/TextCommandEditor/_draw_pcb_node)
+- 2026-10-10 [ChroLens-Mimic] 修復網格/ENG 摺疊內容保全並調整主視窗設定與合併視窗、加入編輯器回歸腳本 | main/ui/text_script_editor.py (TextCommandEditor)、main/ChroLens_Mimic.py (RecorderApp/merge_scripts)、main/utils/lang.py (LANG_MAP)、main/templates/editor_regression_script.mimic

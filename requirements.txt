@@ -4,6 +4,7 @@ keyboard
 mouse
 pynput
 pywin32
+psutil
 pillow
 pystray
 opencv-python
@@ -11,3 +12,8 @@ numpy
 mss
 pyglet
 packaging
+cnocr
+rapidocr<3.10
+onnxruntime
+ddddocr
+pytesseract

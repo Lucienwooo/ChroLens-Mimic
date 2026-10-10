@@ -3,6 +3,7 @@ import re
 import math
 from typing import Dict, Any, List
 import os
+from urllib.parse import unquote, quote
 
 class EditorParserMixin:
     def _text_to_json(self, text: str) -> Dict:
@@ -1280,7 +1281,9 @@ class EditorParserMixin:
         
         # 狀態機開始：>狀態機>戰鬥AI
         if command_line.startswith('>狀態機>'):
-            machine_name = command_line[5:].strip()
+            machine_match = re.match(r'^>狀態機>(.*?)(?:,\s*T=(.+))?$', command_line)
+            machine_name = machine_match.group(1).strip()
+            machine_time = self._parse_time(machine_match.group(2)) if machine_match.group(2) else 0.0
             
             # 收集所有狀態（直到 >狀態機結束）
             states = {}
@@ -1350,7 +1353,7 @@ class EditorParserMixin:
                 "states": states,
                 "initial_state": initial_state,
                 "lines_consumed": lines_consumed,
-                "time": start_time
+                "time": start_time + machine_time
             }
         
         return None
@@ -1506,8 +1509,21 @@ class EditorParserMixin:
                 "image_file": image_file,
                 "confidence": 0.7,
                 "time": abs_time,
-                "is_pure_recognize": True  #  標記為純辨識，不是條件判斷
+                "is_pure_recognize": True,  #  標記為純辨識，不是條件判斷
+                "sound_mode": "off",
+                "sound_repeat": 1,
             }
+            sound_match = re.search(r'音效\((預設|關閉|WAV:([^)]*))\)', content)
+            repeat_match = re.search(r'提示次數\((\d+)\)', content)
+            if sound_match:
+                sound_value = sound_match.group(1)
+                if sound_value.startswith("WAV:"):
+                    result["sound_mode"] = "custom"
+                    result["sound_path"] = unquote(sound_value[4:])
+                else:
+                    result["sound_mode"] = "off" if sound_value == "關閉" else "default"
+            if repeat_match:
+                result["sound_repeat"] = max(1, min(10, int(repeat_match.group(1))))
             if show_border:
                 result["show_border"] = True
             if region:
@@ -2190,7 +2206,19 @@ class EditorParserMixin:
                         pic_name = event.get("image", "")
                         lines.append(f">移動至>{pic_name}{border_str}{region_str}{time_suffix}\n")
                     elif event_type == "recognize_image":
-                        lines.append(f">辨識>{event.get('image', '')}{border_str}{region_str}{time_suffix}\n")
+                        sound_str = ""
+                        sound_mode = event.get("sound_mode")
+                        if sound_mode == "custom":
+                            sound_value = f"WAV:{quote(event.get('sound_path', ''), safe='')}"
+                        elif sound_mode == "off":
+                            sound_value = "關閉"
+                        elif sound_mode == "default":
+                            sound_value = "預設"
+                        else:
+                            sound_value = None
+                        if sound_value is not None:
+                            sound_str = f", 音效({sound_value}), 提示次數({event.get('sound_repeat', 1)})"
+                        lines.append(f">辨識>{event.get('image', '')}{border_str}{region_str}{sound_str}{time_suffix}\n")
                     elif event_type == "if_image_exists":
                         lines.append(f">if>辨識>{event.get('image', '')}{border_str}{region_str}{time_suffix}\n")
                         if event.get("on_success"): lines.append(f">>{self._format_branch_action(event['on_success'])}\n")
@@ -2243,6 +2271,16 @@ class EditorParserMixin:
                 if event_type == "delay":
                     ms = int(event.get("duration", 0) * 1000)
                     if ms > 0: lines.append(f">延遲{ms}ms, T={time_suffix_val}\n")
+                    continue
+
+                if event_type == "state_machine":
+                    lines.append(f">狀態機>{event.get('name', '')}{time_suffix}\n")
+                    states = event.get("states", {})
+                    for state_name, state in states.items():
+                        initial = ", 初始" if state_name == event.get("initial_state") else ""
+                        lines.append(f">狀態>{state_name}{initial}\n")
+                        lines.extend(f"{action}\n" for action in state.get("actions", []))
+                    lines.append(">狀態機結束\n")
                     continue
 
                 if event_type == "start_combat":

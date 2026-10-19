@@ -23,6 +23,7 @@ def _normalize_loaded(data: Any) -> Dict[str, Any]:
                     "random_interval": data["settings"].get("random_interval", False),
                     "script_hotkey": data["settings"].get("script_hotkey", ""),
                     "script_actions": data["settings"].get("script_actions", []),
+                    "target_window": data["settings"].get("target_window", ""),
                     "window_info": data["settings"].get("window_info", None)
                 }
             else:
@@ -35,6 +36,7 @@ def _normalize_loaded(data: Any) -> Dict[str, Any]:
                     "random_interval": data.get("random_interval", False),
                     "script_hotkey": data.get("script_hotkey", ""),
                     "script_actions": data.get("script_actions", []),
+                    "target_window": data.get("target_window", ""),
                     "window_info": data.get("window_info", None)
                 }
             return {"events": events, "settings": settings}
@@ -69,6 +71,7 @@ def save_script(path: str, events: List[dict], settings: Dict[str, Any]) -> None
             "random_interval": settings.get("random_interval", False),
             "script_hotkey": settings.get("script_hotkey", ""),
             "script_actions": settings.get("script_actions", []),
+            "target_window": settings.get("target_window", ""),
             "window_info": settings.get("window_info", None)
         }
     }

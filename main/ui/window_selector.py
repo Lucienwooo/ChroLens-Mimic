@@ -189,7 +189,7 @@ class WindowSelectorDialog(tb.Toplevel):
         self._tree_mapping = {} # iid -> (hwnd, title)
         
         # 讓視窗顯示後再非同步載入圖示，避免卡頓
-        self.after(50, self.refresh)
+        self.after_idle(self.refresh)
 
     def refresh(self):
         # 清空 Treeview

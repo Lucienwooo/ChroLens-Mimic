@@ -21,6 +21,7 @@ import sys
 import time
 import ctypes
 import platform
+from utils.image_paths import resolve_image_path
 
 import numpy as np
 
@@ -274,7 +275,7 @@ class MultiScaleMatcher:
 
     改進點（相較於 recorder.py 現有版本）：
       1. 自動偵測系統 DPI，將 DPI 縮放比加入尺度搜尋列表
-      2. 擴展搜尋尺度範圍（0.70 ~ 1.50），覆蓋所有常見 DPI 設定
+    2. 擴展搜尋尺度範圍（0.50 ~ 3.00），涵蓋遊戲介面放大
       3. 支援 RGBA 透明遮罩（TM_CCORR_NORMED + mask）
       4. 加入 HSV 色彩直方圖驗證，避免灰度相似但顏色不同的誤判
       5. 加入二次 NCC 驗證，確保精準度
@@ -282,9 +283,10 @@ class MultiScaleMatcher:
 
     # 擴展完整多尺度搜尋列表（增加密度與搜尋範圍）
     _FULL_SCALES = [
-        0.50, 0.60, 0.70, 0.75, 0.80, 0.85, 0.90, 0.95, 1.00,
+        0.33, 0.35, 0.36, 0.37, 0.38, 0.40, 0.45, 0.50, 0.60, 0.70, 0.75, 0.80, 0.85, 0.90, 0.95, 1.00,
         1.05, 1.10, 1.15, 1.20, 1.25, 1.33, 1.40, 1.50, 1.60, 1.70, 1.80,
-        2.00, 2.10, 2.125, 2.20, 2.25, 2.40, 2.50,
+        2.00, 2.10, 2.125, 2.20, 2.25, 2.40, 2.50, 2.60, 2.70,
+        2.80, 3.00,
     ]
 
     def __init__(self, threshold: float = 0.80,
@@ -349,13 +351,14 @@ class MultiScaleMatcher:
             best_size = None
             best_scale = 1.0
 
-            for scale in scales:
+            def match_scale(scale):
+                nonlocal best_val, best_loc, best_size, best_scale, best_mask
                 tw_s = int(round(template_gray.shape[1] * scale))
                 th_s = int(round(template_gray.shape[0] * scale))
 
                 # 過濾無效尺寸
                 if tw_s < 8 or th_s < 8 or tw_s > sw or th_s > sh:
-                    continue
+                    return
 
                 # 縮放模板和遮罩
                 if abs(scale - 1.0) < 0.001:
@@ -385,6 +388,15 @@ class MultiScaleMatcher:
                     best_size = (tw_s, th_s)
                     best_scale = scale
                     best_mask = m_scaled
+
+            best_mask = None
+            for scale in scales:
+                match_scale(scale)
+
+            if fast_mode and best_val < self.threshold and best_val >= 0.14:
+                for scale in (0.33, 0.35, 0.36, 0.37, 0.38, 0.4, 0.45, 0.5, 0.6, 0.7, 2.5, 2.6, 2.7, 2.8, 3.0):
+                    if scale not in scales:
+                        match_scale(scale)
 
             if best_val < self.threshold or best_loc is None:
                 self._log(f"[MultiScaleMatcher] 未達閾值 (最高={best_val:.3f}, 閾值={self.threshold})")
@@ -701,18 +713,8 @@ class HybridMatcher:
             return None
 
     def _resolve_path(self, image_name: str, images_dir: str) -> "str | None":
-        """解析圖片路徑（支援完整路徑或名稱搜尋）。"""
-        if os.path.isfile(image_name):
-            return image_name
-        if not images_dir or not os.path.isdir(images_dir):
-            return None
-        exts = ('.png', '.jpg', '.jpeg', '.bmp')
-        for fname in os.listdir(images_dir):
-            if fname.lower().endswith(exts):
-                base = os.path.splitext(fname)[0]
-                if image_name == fname or image_name == base or fname.startswith(image_name):
-                    return os.path.join(images_dir, fname)
-        return None
+        """解析完整路徑、相對路徑或 images 子目錄中的圖片名稱。"""
+        return resolve_image_path(image_name, images_dir)
 
     def find(self,
              image_name: str,

@@ -14,6 +14,7 @@ import numpy as np
 from PIL import ImageGrab
 import tkinter as tk
 from PIL import Image, ImageTk
+from utils.image_paths import resolve_image_path
 
 try:
     import keyboard
@@ -240,6 +241,10 @@ class TriggerManager:
     def _execute_action_text(self, action_text):
         scale_x = getattr(self.recorder, 'scale_x', 1.0)
         scale_y = getattr(self.recorder, 'scale_y', 1.0)
+        try:
+            playback_speed = max(0.01, float(getattr(self.recorder, '_playback_speed', 1.0)))
+        except (TypeError, ValueError):
+            playback_speed = 1.0
         """執行單行動作文字（統一邏輯版）"""
         scale_x = getattr(self.recorder, 'scale_x', 1.0)
         scale_y = getattr(self.recorder, 'scale_y', 1.0)
@@ -280,7 +285,7 @@ class TriggerManager:
                     value = int(match.group(1))
                     unit = match.group(2)
                     delay = value / 1000.0 if unit == 'ms' else value
-                    time.sleep(delay)
+                    time.sleep(delay / playback_speed)
                 return 'success'
             elif action_text.startswith('>隨機延遲'):
                 import re, random
@@ -305,7 +310,7 @@ class TriggerManager:
                     
                     v1 = to_ms(match.group(1))
                     v2 = to_ms(match.group(2))
-                    delay = random.randint(min(v1, v2), max(v1, v2)) / 1000.0
+                    delay = random.randint(min(v1, v2), max(v1, v2)) / 1000.0 / playback_speed
                     time.sleep(delay)
                 return 'success'
                 
@@ -377,9 +382,11 @@ class TriggerManager:
                 if match:
                     x, y, w, h = int(int(match.group(1))*scale_x), int(int(match.group(2))*scale_y), int(int(match.group(3))*scale_x), int(int(match.group(4))*scale_y)
                     region = (x, y, x + w, y + h) # 轉換為 (x1, y1, x2, y2)
+                    delay_match = re.search(r'(\d+)秒後輸入', action_text)
                     event = {
                         'type': 'ocr_input',
                         'region': region,
+                        'input_delay': int(delay_match.group(1)) / playback_speed if delay_match else 0,
                         'time': time.time()
                     }
                     return self.recorder._execute_event(event)
@@ -1305,6 +1312,7 @@ class CoreRecorder:
         
         self.playing = True
         self.paused = False
+        self._playback_speed = speed
         self._play_thread = threading.Thread(
             target=self._play_loop,
             args=(speed, repeat, repeat_time_limit, repeat_interval, on_event),
@@ -1466,10 +1474,16 @@ class CoreRecorder:
         """執行單次執行迴圈（支援標籤跳轉和重複執行）"""
         self._current_play_index = 0
         base_time = self.events[0]['time']
-        play_start = time.time()
         pause_start_time = None  # 暫停開始時間
         total_pause_time = 0  # 累計暫停時間
+        timeline_shift = 0.0
         last_pause_state = False  # 上一次的暫停狀態
+
+        def rebase_timeline(target_index):
+            nonlocal timeline_shift
+            target_offset = (self.events[target_index]['time'] - base_time) / speed
+            scheduled_time = play_start + target_offset + total_pause_time + timeline_shift
+            timeline_shift += max(0.0, time.time() - scheduled_time)
         
         #  核心修復：在一輪執行開始前，強制釋放所有修飾鍵，防止殘留
         try:
@@ -1479,6 +1493,8 @@ class CoreRecorder:
             time.sleep(0.01)
         except:
             pass
+
+        play_start = time.time()
         
         #  標籤與索引的映射
         label_map = {}  # {'label_name': index}
@@ -1509,7 +1525,10 @@ class CoreRecorder:
                 self._pending_jump = None
                 if target_label in label_map:
                     self.logger(f"[觸發器跳轉] 響應跳轉至 #{target_label}")
-                    self._current_play_index = label_map[target_label]
+                    target_index = label_map[target_label]
+                    if target_index < self._current_play_index:
+                        rebase_timeline(target_index)
+                    self._current_play_index = target_index
                     continue
 
             # 檢查 playing 狀態（不受外部事件影響）
@@ -1536,10 +1555,11 @@ class CoreRecorder:
                         pause_start_time = None
                     last_pause_state = False
 
-            event = self.events[self._current_play_index]
+            event_index = self._current_play_index
+            event = self.events[event_index]
             event_offset = (event['time'] - base_time) / speed
             # 考慮暫停時間與抖動的目標時間
-            target_time = play_start + event_offset + total_pause_time
+            target_time = play_start + event_offset + total_pause_time + timeline_shift
             
             #  v2.8.3: 導入時間抖動 (Timing Jitter)
             if self._jitter_mode and event_offset > 0:
@@ -1612,12 +1632,28 @@ class CoreRecorder:
                             self._log(f"[VDE] visual_anchor_hook 錯誤: {_vah_err}", "warning")
                     # ── Beta: 結束 ───────────────────────────────────────
 
+                    execution_event = event
+                    if speed != 1.0:
+                        if event.get('type') == 'delay':
+                            execution_event = dict(event)
+                            execution_event['duration'] = max(0.0, float(event.get('duration', 0)) / speed)
+                        elif event.get('type') == 'random_delay':
+                            execution_event = dict(event)
+                            execution_event['min_ms'] = max(0, round(float(event.get('min_ms', 100)) / speed))
+                            execution_event['max_ms'] = max(0, round(float(event.get('max_ms', 500)) / speed))
+                        elif event.get('type') == 'ocr_input' and event.get('input_delay', 0) > 0:
+                            execution_event = dict(event)
+                            execution_event['input_delay'] = float(event['input_delay']) / speed
+                        elif event.get('type') == 'mouse' and event.get('event') == 'move' and event.get('duration', 0) > 0:
+                            execution_event = dict(event)
+                            execution_event['duration'] = float(event['duration']) / speed
+
                     # 根據後台模式選擇執行方法
-                    result = self._execute_event_with_mode(event)
+                    result = self._execute_event_with_mode(execution_event)
                     
                     #  v2.8.3+: 處理主動延遲造成的偏移
                     # 如果是主動等待類指令，執行時間應計入暫停偏移，避免後續指令為了「趕進度」而跳過延遲
-                    if event.get('type') in ['random_delay', 'delayed_start', 'delayed_end', 'delay']:
+                    if event.get('type') in ['random_delay', 'delayed_start', 'delayed_end'] or (event.get('type') == 'ocr_input' and event.get('input_delay', 0) > 0):
                         exec_duration = time.time() - exec_start
                         total_pause_time += exec_duration
                     
@@ -1645,7 +1681,8 @@ class CoreRecorder:
                                 self.logger(f"[試圖執行] {action_id} 失敗，準備重試 ({current_retry}/{self._current_try_max})")
                                 # 跳轉回 try_action 指令的前一個位置，以便下次迴圈重新進入 try_action
                                 # 減 2 是因為迴圈末尾會加 1
-                                self._current_play_index -= 2
+                                self._current_play_index = max(0, event_index - 1)
+                                rebase_timeline(self._current_play_index)
                                 continue 
                             else:
                                 self.logger(f"[試圖執行] {action_id} 達到最大重試次數，執行失敗分支")
@@ -1678,7 +1715,10 @@ class CoreRecorder:
                                 if tracker['count'] < tracker['max_count']:
                                     tracker['count'] += 1
                                     self.logger(f"[跳轉] 跳轉至 #{target_label} (第{tracker['count']}/{tracker['max_count']}次)")
-                                    self._current_play_index = tracker['start_idx']
+                                    target_index = tracker['start_idx']
+                                    if target_index < event_index:
+                                        rebase_timeline(target_index)
+                                    self._current_play_index = target_index
                                     continue
                                 else:
                                     # 重複次數已完成，清除計數器，繼續下一個指令
@@ -1686,6 +1726,10 @@ class CoreRecorder:
                                     del label_repeat_tracker[target_label]
                             else:
                                 self.logger(f"[錯誤] 標籤 '{target_label}' 不存在")
+                        elif isinstance(result, tuple) and result[0] == 'jump_index':
+                            target_index = result[1]
+                            if target_index < event_index:
+                                rebase_timeline(target_index)
                 
                 # 通知事件已執行（即使有錯誤也要通知，保持進度）
                 if on_event:
@@ -3316,8 +3360,11 @@ class CoreRecorder:
             if duration > 0:
                 self.logger(f"[延遲] {duration:.3f}s")
                 start_t = time.time()
-                while time.time() - start_t < duration and self.playing:
-                    time.sleep(0.1)
+                while self.playing:
+                    remaining = duration - (time.time() - start_t)
+                    if remaining <= 0:
+                        break
+                    time.sleep(min(0.01, remaining))
 
         elif event['type'] == 'random_delay':
             import random
@@ -4497,27 +4544,13 @@ class CoreRecorder:
                 return cached[3], cached[2]  # 灰度圖, 遮罩
             return cached[0], cached[2] if len(cached) > 2 else None
         
-        # 判斷是否為完整路徑
-        if os.path.isfile(image_name_or_path):
-            image_path = image_name_or_path
-        else:
-            # 從圖片目錄中尋找
-            if not self._images_dir or not os.path.exists(self._images_dir):
+        image_path = resolve_image_path(image_name_or_path, self._images_dir)
+        if not image_path:
+            if not self._images_dir or not os.path.isdir(self._images_dir):
                 self.logger(f"[圖片辨識] 圖片目錄不存在：{self._images_dir}")
-                return None, None
-            
-            # 嘗試尋找匹配的檔案
-            image_path = None
-            for filename in os.listdir(self._images_dir):
-                if filename.endswith(('.png', '.jpg', '.jpeg', '.bmp')):
-                    # 檢查檔名或顯示名稱是否匹配
-                    if image_name_or_path in filename or filename.startswith(image_name_or_path):
-                        image_path = os.path.join(self._images_dir, filename)
-                        break
-            
-            if not image_path:
+            else:
                 self.logger(f"[圖片辨識] 找不到圖片：{image_name_or_path}")
-                return None, None
+            return None, None
         
         # 載入圖片
         try:

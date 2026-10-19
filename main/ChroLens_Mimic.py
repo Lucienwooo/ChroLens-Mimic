@@ -9,7 +9,7 @@
 # 該檔案包含所有開發規範、流程說明、版本管理規則和重要備註
 # ═══════════════════════════════════════════════════════════════════════════
 
-VERSION = "2.8.8"
+VERSION = "2.8.9"
 
 import ttkbootstrap as tb
 from ttkbootstrap.constants import *
@@ -1317,9 +1317,8 @@ class RecorderApp(tb.Window):
         configured_script_dir = self.user_config.get("script_dir") or SCRIPTS_DIR
         configured_script_dir = os.path.expandvars(os.path.expanduser(configured_script_dir))
         if not os.path.isabs(configured_script_dir):
-            configured_script_dir = os.path.abspath(configured_script_dir)
-        else:
-            configured_script_dir = os.path.normpath(configured_script_dir)
+            configured_script_dir = os.path.join(_dir, configured_script_dir)
+        configured_script_dir = os.path.abspath(configured_script_dir)
         self.script_dir = configured_script_dir
         if self.user_config.get("script_dir") != self.script_dir:
             self.user_config["script_dir"] = self.script_dir
@@ -3219,10 +3218,14 @@ class RecorderApp(tb.Window):
                 path = os.path.join(getattr(self, "script_dir", ""), name)
 
             try:
-                events = sio_load_script(path).get("events", [])
+                script_data = sio_load_script(path)
+                events = script_data.get("events", [])
                 event_duration = max(0.0, float(events[-1]["time"]) - float(events[0]["time"])) if events else 0.0
+                script_settings = script_data.get("settings", {})
+                script_speed = min(1000, max(1, int(script_settings.get("speed", 100)))) / 100.0
             except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
                 event_duration = 0.0
+                script_speed = speed
 
             try:
                 repeats = max(1, int(item.get("repeats", 1)))
@@ -3237,7 +3240,7 @@ class RecorderApp(tb.Window):
             except (TypeError, ValueError):
                 delay_after = 0.0
 
-            one_pass += event_duration / speed * repeats
+            one_pass += event_duration / script_speed * repeats
             one_pass += repeat_interval * max(0, repeats - 1) + delay_after
 
         if not has_enabled_script:
@@ -3805,6 +3808,7 @@ class RecorderApp(tb.Window):
             # 載入腳本
             data = sio_load_script(path)
             self.events = data.get("events", [])
+            self.speed_var.set(data.get("settings", {}).get("speed", "100"))
             
             # 直接執行，延遲移至 _update_play_time 處理 (腳本結束後)
             self.log(f"[{format_time(time.time())}] 佇列開始執行: {os.path.basename(path)}")
@@ -5120,9 +5124,6 @@ class RecorderApp(tb.Window):
         save_user_config(self.user_config)
 
     def _play_status_sound(self, category, preview=False, sound_paths=None):
-        if not preview and not getattr(self, "sound_enabled", False):
-            return
-
         patterns = {
             "run": ((880, 70), (1175, 95)),
             "complete": ((1047, 80), (1319, 120)),
@@ -5131,6 +5132,12 @@ class RecorderApp(tb.Window):
         }
         if category not in patterns:
             return
+        if not preview:
+            if not getattr(self, "sound_enabled", False):
+                return
+            enabled_categories = self.user_config.get("status_sound_enabled", {})
+            if isinstance(enabled_categories, dict) and not enabled_categories.get(category, True):
+                return
 
         now = time.monotonic()
         last_times = getattr(self, "_status_sound_last_at", {})
@@ -5188,7 +5195,13 @@ class RecorderApp(tb.Window):
         )
         configured_paths = self.user_config.get("status_sound_paths", {})
         pending_paths = dict(configured_paths) if isinstance(configured_paths, dict) else {}
+        configured_enabled = self.user_config.get("status_sound_enabled", {})
+        pending_enabled = {
+            category: bool(configured_enabled.get(category, True))
+            for category, _ in categories
+        } if isinstance(configured_enabled, dict) else {category: True for category, _ in categories}
         path_vars = {}
+        enabled_vars = {}
 
         for row, (category, label_text) in enumerate(categories):
             tk.Label(
@@ -5200,10 +5213,15 @@ class RecorderApp(tb.Window):
                 fg=MIMIC_COLORS["foreground"],
                 font=font_tuple(9),
             ).grid(row=row, column=0, sticky="w", padx=(0, 4), pady=2)
+            enabled_var = tk.BooleanVar(value=pending_enabled[category])
+            enabled_vars[category] = enabled_var
+            tb.Checkbutton(content, text="啟用", variable=enabled_var).grid(
+                row=row, column=1, sticky="w", padx=(0, 4), pady=2
+            )
             path_var = tk.StringVar(value=pending_paths.get(category, ""))
             path_vars[category] = path_var
             path_entry = tb.Entry(content, textvariable=path_var, width=24, state="readonly")
-            path_entry.grid(row=row, column=1, sticky="ew", padx=(0, 3), pady=2)
+            path_entry.grid(row=row, column=2, sticky="ew", padx=(0, 3), pady=2)
 
             def choose_file(selected_category=category, selected_var=path_var):
                 selected = filedialog.askopenfilename(
@@ -5227,18 +5245,18 @@ class RecorderApp(tb.Window):
                 selected_var.set("")
 
             tb.Button(content, text="選擇", width=5, command=choose_file).grid(
-                row=row, column=2, padx=(0, 2), pady=2
-            )
-            tb.Button(content, text="預聽", width=5, command=preview_file).grid(
                 row=row, column=3, padx=(0, 2), pady=2
             )
+            tb.Button(content, text="預聽", width=5, command=preview_file).grid(
+                row=row, column=4, padx=(0, 2), pady=2
+            )
             tb.Button(content, text="預設", width=5, command=reset_file).grid(
-                row=row, column=4, pady=2
+                row=row, column=5, pady=2
             )
 
-        content.grid_columnconfigure(1, weight=1)
+        content.grid_columnconfigure(2, weight=1)
         button_row = tb.Frame(content)
-        button_row.grid(row=len(categories), column=0, columnspan=5, sticky="e", pady=(6, 0))
+        button_row.grid(row=len(categories), column=0, columnspan=6, sticky="e", pady=(6, 0))
 
         def save_sound_settings():
             for category, path_var in path_vars.items():
@@ -5255,6 +5273,10 @@ class RecorderApp(tb.Window):
                 else:
                     pending_paths.pop(category, None)
             self.user_config["status_sound_paths"] = pending_paths
+            self.user_config["status_sound_enabled"] = {
+                category: bool(enabled_var.get())
+                for category, enabled_var in enabled_vars.items()
+            }
             save_user_config(self.user_config)
             dialog.destroy()
 
@@ -5375,9 +5397,7 @@ class RecorderApp(tb.Window):
                 settings["random_interval"] = False
             
             # 目標視窗
-            target_win = self.target_title
-            if target_win:
-                settings["target_window"] = target_win
+            settings["target_window"] = self.target_title or ""
             
             # 使用 script_io 儲存
             sio_save_script_settings(path, settings)
@@ -5442,6 +5462,7 @@ class RecorderApp(tb.Window):
                 pass
                 
         if script == "[ 群組播放佇列 ]":
+            self._reset_target_window_state()
             self.show_page(0)
             self._update_playlist_total_time()
             if self.track_mode_var.get():
@@ -5481,6 +5502,7 @@ class RecorderApp(tb.Window):
             data = sio_load_script(path)
             
             if data.get("is_group", False):
+                self._reset_target_window_state()
                 self.log(f"[{format_time(time.time())}] 載入群組播放佇列：{script_file}")
                 self.playlist_data = data.get("playlist", [])
                 self._update_playlist_ui()
@@ -5528,15 +5550,14 @@ class RecorderApp(tb.Window):
             
             # 設定事件列表
             self.events = events
+            self.script_path = path
             
             # 自動選取記憶的目標視窗
             target_win = settings.get("target_window")
+            self._reset_target_window_state()
             if target_win:
-                self.target_hwnd = None
                 self.target_title = target_win
-                if self.core_recorder and hasattr(self.core_recorder, 'set_target_window'):
-                    self.core_recorder.set_target_window(None)
-                self._refresh_target_window(None)
+                self._refresh_target_window(None, show_highlight=False, log=False)
             
             #  讀取視窗資訊 (新格式優先,兼容舊格式)
             if "window_info" in settings and isinstance(settings["window_info"], dict):
@@ -5644,6 +5665,12 @@ class RecorderApp(tb.Window):
                         self.repeat_time_var.set(settings.get("repeat_time", "00:00:00"))
                         self.repeat_interval_var.set(settings.get("repeat_interval", "00:00:00"))
                         self.random_interval_var.set(settings.get("random_interval", False))
+                        self.script_path = script_path
+                        self._reset_target_window_state()
+                        target_window = settings.get("target_window")
+                        if target_window:
+                            self.target_title = target_window
+                            self._refresh_target_window(None, show_highlight=False, log=False)
                         
                         # 讀取視窗資訊（新格式優先）
                         if "window_info" in settings:
@@ -7745,6 +7772,7 @@ class RecorderApp(tb.Window):
                 # 更新 UI 顯示（只顯示文字，不顯示圖示）
                 short = title if len(title) <= 30 else title[:27] + "..."
                 self.target_label.config(text=f"[目標] {short}")
+                self._save_target_window_to_current_script(title)
                 self.log(f"已選定目標視窗：{title} (hwnd={hwnd})")
                 self.log(" 提示：右鍵點擊視窗名稱可取消選擇")
                 # 為使用者在畫面上畫出框框提示
@@ -7838,7 +7866,7 @@ class RecorderApp(tb.Window):
                     tb.Button(actions, text="確認並套用", bootstyle="primary", command=on_confirm).pack(side="right")
 
                 # 延遲一點點呼叫避免跟對話框衝突
-                self.after(100, ask_strategy)
+                self.after_idle(ask_strategy)
 
             WindowSelectorDialog(self, on_selected)
         except Exception as e:
@@ -7854,16 +7882,46 @@ class RecorderApp(tb.Window):
         # 告訴 core_recorder 取消視窗限定
         if hasattr(self.core_recorder, 'set_target_window'):
             self.core_recorder.set_target_window(None)
+        self._save_target_window_to_current_script("")
         self.log("已清除目標視窗設定")
 
-    def _refresh_target_window(self, event=None):
+    def _reset_target_window_state(self):
+        try:
+            self.clear_window_highlight()
+        except Exception:
+            pass
+        self.target_hwnd = None
+        self.target_title = None
+        self.target_label.config(text="")
+        if self.core_recorder and hasattr(self.core_recorder, "set_target_window"):
+            self.core_recorder.set_target_window(None)
+
+    def _save_target_window_to_current_script(self, title):
+        script = self.script_var.get().strip()
+        if not script or "群組" in script or script.startswith("["):
+            return
+        script_file = script if script.endswith(".json") else script + ".json"
+        path = os.path.join(self.script_dir, script_file)
+        if not os.path.isfile(path):
+            return
+        try:
+            sio_save_script_settings(path, {"target_window": title})
+        except Exception as e:
+            self.log(f"儲存目標視窗失敗：{e}")
+
+    def _refresh_target_window(self, event=None, show_highlight=True, log=True):
         """重新整理目標視窗（可由左鍵點擊觸發）- 以相同視窗名稱重新指定"""
         if not self.target_title:
-            self.log("沒有目標視窗可重新整理")
+            if log:
+                self.log("沒有目標視窗可重新整理")
             return
         
         original_title = self.target_title
-        self.log(f"正在搜尋視窗：{original_title}")
+        if not show_highlight and not log:
+            short_title = original_title if len(original_title) <= 30 else original_title[:27] + "..."
+            self.target_label.config(text=f"[目標] {short_title}")
+        if log:
+            self.log(f"正在搜尋視窗：{original_title}")
         
         # 搜尋所有可見視窗，找到符合標題的第一個
         found_hwnd = None
@@ -7894,17 +7952,20 @@ class RecorderApp(tb.Window):
             # 更新視窗控制碼
             self.target_hwnd = found_hwnd
             self.target_title = original_title
-            self.target_label.config(text=f"視窗：{original_title}")
+            if show_highlight or log:
+                self.target_label.config(text=f"視窗：{original_title}")
             
             # 通知 core_recorder
             if hasattr(self.core_recorder, 'set_target_window'):
                 self.core_recorder.set_target_window(found_hwnd)
             
-            # 顯示高亮邊框
-            self.show_window_highlight(found_hwnd)
-            self.log(f"已重新指定視窗：{original_title}")
+            if show_highlight:
+                self.show_window_highlight(found_hwnd)
+            if log:
+                self.log(f"已重新指定視窗：{original_title}")
         else:
-            self.log(f"找不到名為「{original_title}」的視窗，請檢查視窗是否已關閉或更名")
+            if log:
+                self.log(f"找不到名為「{original_title}」的視窗，請檢查視窗是否已關閉或更名")
 
     # 新增：在畫面上以 topmost 無邊框視窗顯示選定視窗的邊框提示
     def show_window_highlight(self, hwnd):

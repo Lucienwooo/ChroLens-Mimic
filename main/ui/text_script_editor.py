@@ -15,6 +15,7 @@ from tkinter import font as tkfont
 import json
 import os
 from utils.db_manager import GalleryDBManager
+from utils.image_paths import resolve_image_path
 
 import re
 import sys
@@ -6300,26 +6301,15 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             - pic小怪, pic確定, pic右上角 (純中文描述)
             - 任何以 pic 開頭的命名
         """
-        if not os.path.exists(self.images_dir):
-            return f"{pic_name}.png"
-        
-        # 查找該pic名稱對應的圖片檔案
-        try:
-            # 支援的圖片副檔名
-            image_extensions = ['.png', '.jpg', '.jpeg', '.bmp', '.gif']
-            
-            for filename in os.listdir(self.images_dir):
-                # 取得檔案名稱（不含副檔名）
-                name_without_ext = os.path.splitext(filename)[0]
-                ext = os.path.splitext(filename)[1].lower()
-                
-                # 檢查是否為圖片檔案且名稱匹配
-                if ext in image_extensions and name_without_ext == pic_name:
-                    return filename
-        except:
-            pass
-        
-        # 找不到時返回預設檔名（優先使用 .png）
+        image_path = resolve_image_path(pic_name, self.images_dir)
+        if image_path:
+            try:
+                relative_path = os.path.relpath(image_path, self.images_dir)
+                if os.path.commonpath((os.path.abspath(self.images_dir), os.path.abspath(image_path))) == os.path.abspath(self.images_dir):
+                    return relative_path.replace("\\", "/")
+            except (OSError, ValueError):
+                pass
+            return image_path
         return f"{pic_name}.png"
     
     # ==================== Workflow 流程圖相關方法 ====================
@@ -7325,32 +7315,10 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             self.grid_mode = False
 
     def _update_grid_timestamps(self):
-        current_time_ms = 0
         for r in self.grid_rows:
-            # 將累加毫秒數轉換為 XsXXX 格式
-            sec = current_time_ms // 1000
-            ms = current_time_ms % 1000
-            t_val = f"{sec}s{ms:03d}"
-            r["time_var"].set(t_val)
+            t_val = r["time_var"].get()
             if "time_label" in r and r["time_label"].winfo_exists():
                 r["time_label"].config(text=f"T={t_val}")
-                
-            if r.get("is_add_row"):
-                continue
-                
-            # 累加延遲
-            cat = r["category_var"].get()
-            sub = r["sub_var"].get() if "sub_var" in r else ""
-            delay = r["delay_var"].get()
-            delay_ms = int(delay) if delay.isdigit() else 0
-            
-            # 如果是流程控制的延遲等待，其延遲時間來自 target
-            if cat == "流程控制" and sub == "延遲等待":
-                target = r["target_var"].get() if "target_var" in r else ""
-                if target.isdigit():
-                    delay_ms = int(target)
-                    
-            current_time_ms += delay_ms
 
     def _sync_and_reload(self):
         self._update_grid_timestamps()
@@ -7878,7 +7846,6 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
 
     def _save_grid_to_text(self):
         lines = []
-        current_time_ms = 0
         
         for r in self.grid_rows:
             if r.get("is_add_row"):
@@ -7896,13 +7863,14 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
                 lines.append(r["source_line"] + "\n")
                 lines.extend(source_line + "\n" for source_line in r.get("preserved_trajectory_lines_after", []))
                 lines.extend(line + "\n" for line in r.get("preserved_lines_after", []))
-                current_time_ms += delay_ms
                 continue
             
-            # 將累加毫秒數轉換為 XsXXX 格式
-            sec = current_time_ms // 1000
-            ms = current_time_ms % 1000
-            t_val = f"{sec}s{ms:03d}"
+            time_var = r.get("time_var")
+            if time_var:
+                t_val = time_var.get().strip() or "0s000"
+            else:
+                timestamp_match = re.search(r",\s*T=([^,\s]+)", r.get("source_line", ""))
+                t_val = timestamp_match.group(1) if timestamp_match else "0s000"
             
             if cat == "空白":
                 lines.extend(line + "\n" for line in r.get("preserved_lines_after", []))
@@ -7952,12 +7920,12 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
                 action_line = f">{sub}>{target}"
                 
             if action_line:
+                if delay_ms > 0 and cat in {"滑鼠鍵盤", "影像辨識"}:
+                    action_line += f", 延遲{delay_ms}ms"
                 if "T=" not in action_line:
                     action_line += f", T={t_val}"
                 lines.append(action_line + "\n")
             lines.extend(line + "\n" for line in r.get("preserved_lines_after", []))
-                
-            current_time_ms += delay_ms
             
         content = "".join(lines)
         if not getattr(self, "_grid_source_trailing_newline", True) and content.endswith("\n"):
@@ -8467,18 +8435,22 @@ class ImageGalleryViewer(tk.Toplevel):
         self.editor = editor
         self.title("圖庫")
         
-        # 設定大小為編輯器的 2/3，預設高度加到 720
-        w = int(parent.winfo_width() * 0.8) if parent.winfo_width() > 1000 else 800
-        h = 720
+        # 視窗先套用最後使用的大小，避免載入期間先顯示預設小視窗再跳動。
+        screen_width = self.winfo_screenwidth()
+        screen_height = self.winfo_screenheight()
+        parent_width = parent.winfo_width()
+        w = min(max(800, int(parent_width * 0.8) if parent_width > 1000 else 800), int(screen_width * 0.92))
+        h = min(720, int(screen_height * 0.88))
         x = parent.winfo_x() + (parent.winfo_width() - w) // 2
         y = parent.winfo_y() + (parent.winfo_height() - h) // 2
-        
-        def _apply_gal_geom():
-            if not (hasattr(self.editor.parent, "restore_window_position") and self.editor.parent.restore_window_position("gallery_geometry", self, "800x720")):
-                self.geometry(f"800x720+{x}+{y}")
-        self.after(50, _apply_gal_geom)
-        
-        self.minsize(800, 720)
+        restored = (
+            hasattr(self.editor.parent, "restore_window_position")
+            and self.editor.parent.restore_window_position("gallery_geometry", self)
+        )
+        if not restored:
+            self.geometry(f"{w}x{h}+{x}+{y}")
+
+        self.minsize(min(800, screen_width), min(600, h))
         self.configure(bg="#1e1e1e")
         self.transient(parent)
         set_window_icon(self)
@@ -8494,14 +8466,13 @@ class ImageGalleryViewer(tk.Toplevel):
             os.makedirs(self.images_root, exist_ok=True)
             
         self.db = GalleryDBManager(os.path.join(self.images_root, ".gallery.db"))
-        self.db.sync_directory(self.images_root)
             
         self.current_folder = ""
         self.selected_image_path = None
         self.thumbnails = [] 
         
         import concurrent.futures
-        self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=2)
         self.load_id = 0
         
         # 主框架
@@ -8628,8 +8599,36 @@ class ImageGalleryViewer(tk.Toplevel):
         
         self.canvas.bind("<Configure>", self._on_canvas_configure)
         
+        self.status_var.set("正在載入圖庫...")
+        self._start_initial_load()
+
+    def _start_initial_load(self):
+        self._initial_scan_future = self.executor.submit(self._scan_gallery)
+        self.after(20, self._finish_initial_load)
+
+    def _scan_gallery(self):
         self.db.sync_directory(self.images_root)
-        self._load_directories()
+        folders = set(self.db.get_folders())
+        for root, dirs, _ in os.walk(self.images_root):
+            dirs[:] = [directory for directory in dirs if not directory.startswith(".")]
+            for directory in dirs:
+                path = os.path.join(root, directory)
+                folders.add(os.path.relpath(path, self.images_root).replace("\\", "/"))
+        return sorted(folders, key=str.casefold)
+
+    def _finish_initial_load(self):
+        if not self.winfo_exists():
+            return
+        future = self._initial_scan_future
+        if not future.done():
+            self.after(20, self._finish_initial_load)
+            return
+        try:
+            folders = future.result()
+        except Exception as exc:
+            self.status_var.set(f"圖庫載入失敗：{exc}")
+            return
+        self._load_directories(folders=folders)
         self._load_images()
         
     def _bind_mousewheel_recursive(self, widget):
@@ -8676,12 +8675,35 @@ class ImageGalleryViewer(tk.Toplevel):
     def _create_folder(self):
         import tkinter.simpledialog as sd
         folder_name = sd.askstring("新增資料夾", "請輸入新資料夾名稱:", parent=self)
-        if folder_name:
-            new_path = os.path.join(self.images_root, folder_name)
-            if not os.path.exists(new_path):
-                os.makedirs(new_path)
-                self.db.sync_directory(self.images_root)
-        self._load_directories()
+        if not folder_name:
+            return
+
+        folder_name = folder_name.strip()
+        if (
+            not folder_name
+            or folder_name in {".", ".."}
+            or any(ord(char) < 32 or char in '<>:"/\\|?*' for char in folder_name)
+            or folder_name.endswith((".", " "))
+        ):
+            self.status_var.set("資料夾名稱無效，請避免 Windows 保留字元與結尾空白。")
+            return
+
+        root_path = os.path.abspath(self.images_root)
+        new_path = os.path.abspath(os.path.join(root_path, folder_name))
+        if os.path.commonpath((root_path, new_path)) != root_path or new_path == root_path:
+            self.status_var.set("資料夾名稱無效，不能離開圖庫目錄。")
+            return
+
+        try:
+            os.makedirs(new_path, exist_ok=True)
+            if not os.path.isdir(new_path):
+                raise OSError("同名路徑不是資料夾。")
+            self.current_folder = folder_name
+            self._load_directories(selected_folder=folder_name)
+            self._load_images()
+            self.status_var.set(f"資料夾已建立：{new_path}")
+        except (OSError, ValueError) as exc:
+            self.status_var.set(f"建立資料夾失敗：{exc}")
 
     def _on_folder_right_click(self, event):
         index = self.folder_listbox.nearest(event.y)
@@ -8885,13 +8907,27 @@ class ImageGalleryViewer(tk.Toplevel):
             from tkinter import messagebox
             messagebox.showerror("錯誤", f"無法重新命名: {e}")
             
-    def _load_directories(self):
+    def _load_directories(self, selected_folder=None, folders=None):
         self.folder_listbox.delete(0, tk.END)
         self.folder_listbox.insert(tk.END, "全部圖片")
-        folders = self.db.get_folders()
-        for folder in folders:
-            if folder:
-                self.folder_listbox.insert(tk.END, folder)
+        if folders is None:
+            folders = set(self.db.get_folders())
+            for root, dirs, _ in os.walk(self.images_root):
+                dirs[:] = [directory for directory in dirs if not directory.startswith(".")]
+                for directory in dirs:
+                    path = os.path.join(root, directory)
+                    relative_path = os.path.relpath(path, self.images_root).replace("\\", "/")
+                    folders.add(relative_path)
+
+                folders = {folder for folder in folders if folder}
+        selected_folder = self.current_folder if selected_folder is None else selected_folder
+        selected_index = 0 if not selected_folder else None
+        for index, folder in enumerate(sorted(folders, key=str.casefold), start=1):
+            self.folder_listbox.insert(tk.END, folder)
+            if folder == selected_folder:
+                selected_index = index
+        if selected_index is not None:
+            self.folder_listbox.selection_set(selected_index)
                     
     def _load_images(self):
         self.load_id += 1
@@ -8924,93 +8960,110 @@ class ImageGalleryViewer(tk.Toplevel):
             tk.Label(self.grid_frame, text="圖庫無圖片", bg="#1e1e1e", fg="#ffffff", font=font_tuple(12)).pack(pady=20)
             return
             
-        col = 0
-        row = 0
-        max_cols = 4
+        canvas_width = self.canvas.winfo_width()
+        max_cols = max(1, min(6, canvas_width // 150)) if canvas_width > 1 else 4
         self.thumbnails = []
         
         cache_dir = os.path.join(self.images_root, ".thumbnails")
         os.makedirs(cache_dir, exist_ok=True)
         thumbnail_jobs = []
         
-        for f in files:
-            try:
-                img_path = os.path.join(self.images_root, f)
-                
-                frame = tk.Frame(self.grid_frame, bg="#2d2d2d", padx=5, pady=5, bd=1, relief="solid")
-                frame.img_path = img_path
-                frame.grid(row=row, column=col, padx=(0, 1), pady=(0, 1), sticky="nsew")
-                
-                # Placeholder Label
-                img_lbl = tk.Label(frame, text="Loading...", bg="#1e1e1e", fg="#888888", width=15, height=7, cursor="hand2")
-                img_lbl.pack()
-                
-                # Display name without extension and without "pic" prefix
-                display_name = os.path.splitext(os.path.basename(f))[0]
-                if display_name.lower().startswith("pic"):
-                    display_name = display_name[3:]
-                    
-                name_lbl = tk.Label(frame, text=display_name, bg="#2d2d2d", fg="#ffffff", font=font_tuple(9), cursor="hand2")
-                name_lbl.pack(pady=5)
-                
-                def on_click(event, fname=os.path.basename(f), fpath=img_path):
-                    if getattr(self, "is_batch_mode", False):
-                        if not hasattr(self, "selected_batch_images"):
-                            self.selected_batch_images = set()
-                        if fpath in self.selected_batch_images:
-                            self.selected_batch_images.remove(fpath)
+        def render_batch(start_index=0):
+            if not self.winfo_exists() or self.load_id != current_load_id:
+                return
+            end_index = min(start_index + 32, len(files))
+            for index in range(start_index, end_index):
+                f = files[index]
+                row, col = divmod(index, max_cols)
+                try:
+                    img_path = os.path.join(self.images_root, f)
+                    frame = tk.Frame(self.grid_frame, bg="#2d2d2d", padx=5, pady=5, bd=1, relief="solid")
+                    frame.img_path = img_path
+                    frame.grid(row=row, column=col, padx=(0, 1), pady=(0, 1), sticky="nsew")
+
+                    preview_box = tk.Frame(frame, bg="#1e1e1e", width=120, height=120)
+                    preview_box.pack_propagate(False)
+                    preview_box.pack()
+                    img_lbl = tk.Label(preview_box, text="載入中...", bg="#1e1e1e", fg="#888888", cursor="hand2")
+                    img_lbl.pack(fill="both", expand=True)
+
+                    display_name = os.path.splitext(os.path.basename(f))[0]
+                    if display_name.lower().startswith("pic"):
+                        display_name = display_name[3:]
+
+                    name_lbl = tk.Label(
+                        frame,
+                        text=display_name,
+                        bg="#2d2d2d",
+                        fg="#ffffff",
+                        font=font_tuple(9),
+                        cursor="hand2",
+                        wraplength=120,
+                    )
+                    name_lbl.pack(fill="x", pady=5)
+
+                    def on_click(event, fname=f, fpath=img_path):
+                        if getattr(self, "is_batch_mode", False):
+                            if not hasattr(self, "selected_batch_images"):
+                                self.selected_batch_images = set()
+                            if fpath in self.selected_batch_images:
+                                self.selected_batch_images.remove(fpath)
+                            else:
+                                self.selected_batch_images.add(fpath)
+                            self._update_batch_ui()
+                            return
+
+                        image_name = os.path.splitext(fname)[0].replace("\\", "/")
+                        cmd = f">辨識>{image_name}, T=0s000\n>左鍵點擊>{image_name}, T=0s000"
+                        self.clipboard_clear()
+                        self.clipboard_append(cmd)
+                        self.status_var.set(f"已複製: >辨識>{image_name}... (共2行)")
+                        self.selected_img_name_var.set(fname)
+                        self.selected_image_path = fpath
+                        if self.auto_close_var.get():
+                            self._on_gallery_closing()
                         else:
-                            self.selected_batch_images.add(fpath)
-                        self._update_batch_ui()
-                        return
-                        
-                    image_name = os.path.splitext(fname)[0]
-                    cmd = f">辨識>{image_name}, T=0s000\n>左鍵點擊>{image_name}, T=0s000"
-                    self.clipboard_clear()
-                    self.clipboard_append(cmd)
-                    self.status_var.set(f"已複製: >辨識>{image_name}... (共2行)")
-                    self.selected_img_name_var.set(fname)
-                    self.selected_image_path = fpath
-                    if self.auto_close_var.get():
-                        self._on_gallery_closing()
-                    else:
-                        self.after(3000, lambda: self.status_var.set("等待指示 | 左鍵點擊複製指令"))
+                            self.after(3000, lambda: self.status_var.set("等待指示 | 左鍵點擊複製指令"))
 
-                def on_right_click(event, fpath=img_path):
-                    self.selected_image_path = fpath
-                    self.selected_img_name_var.set(os.path.basename(fpath))
-                    self.editor._edit_existing_image_sound(fpath)
-                    return "break"
-                
-                img_lbl.bind("<Button-1>", on_click)
-                name_lbl.bind("<Button-1>", on_click)
-                frame.bind("<Button-1>", on_click)
-                img_lbl.bind("<Button-3>", on_right_click)
-                name_lbl.bind("<Button-3>", on_right_click)
-                frame.bind("<Button-3>", on_right_click)
-                
-                thumbnail_jobs.append((f, img_path, img_lbl))
-                
-                col += 1
-                if col >= max_cols:
-                    col = 0
-                    row += 1
-            except Exception as e:
-                pass
-                
-        for i in range(max_cols):
-            self.grid_frame.grid_columnconfigure(i, weight=1)
-            
-        self._bind_mousewheel_recursive(self.canvas)
-        self.grid_frame.update_idletasks()
-        self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+                    def on_right_click(event, fpath=img_path):
+                        self.selected_image_path = fpath
+                        self.selected_img_name_var.set(os.path.basename(fpath))
+                        self.editor._edit_existing_image_sound(fpath)
+                        return "break"
 
-        if thumbnail_jobs:
-            self.after(
-                50,
-                lambda jobs=thumbnail_jobs, load_id=current_load_id, path=cache_dir:
-                    self.executor.submit(self._load_thumbnail_queue, jobs, load_id, path)
-                if self.winfo_exists() and self.load_id == current_load_id else None,
+                    for widget in (img_lbl, name_lbl, frame):
+                        widget.bind("<Button-1>", on_click)
+                        widget.bind("<Button-3>", on_right_click)
+                    thumbnail_jobs.append((f, img_path, img_lbl))
+                except Exception:
+                    continue
+
+            if end_index < len(files):
+                self.after(1, lambda next_index=end_index: render_batch(next_index))
+                return
+
+            for column in range(max_cols):
+                self.grid_frame.grid_columnconfigure(column, weight=1, uniform="gallery")
+            self._bind_mousewheel_recursive(self.canvas)
+            self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+            if thumbnail_jobs:
+                self.after_idle(
+                    lambda jobs=thumbnail_jobs, load_id=current_load_id, path=cache_dir:
+                        self._submit_thumbnail_jobs(jobs, load_id, path)
+                    if self.winfo_exists() and self.load_id == current_load_id else None,
+                )
+
+        self.after_idle(render_batch)
+
+    def _submit_thumbnail_jobs(self, jobs, load_id, cache_dir):
+        worker_count = min(2, len(jobs))
+        chunk_size = (len(jobs) + worker_count - 1) // worker_count
+        for start in range(0, len(jobs), chunk_size):
+            self.executor.submit(
+                self._load_thumbnail_queue,
+                jobs[start:start + chunk_size],
+                load_id,
+                cache_dir,
             )
 
     def _load_thumbnail_queue(self, jobs, load_id, cache_dir):

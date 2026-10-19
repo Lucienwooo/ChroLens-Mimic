@@ -372,10 +372,9 @@ class EditorParserMixin:
                         elif coords:
                             x, y = int(coords.group(1)), int(coords.group(2))
                             if "移動至" in action:
-                                # If delay_s is 0, use parsed_delay as move duration to unify formatting!
+                                # T= is the delay after the move when an explicit duration is present.
                                 move_duration = delay_s if delay_s > 0 else parsed_delay
-                                # If move_duration is used as duration, the extra delay after it is parsed_delay - move_duration
-                                extra_delay = parsed_delay - move_duration if delay_s > 0 else 0.0
+                                extra_delay = parsed_delay if delay_s > 0 else 0.0
                                 events.append({
                                     "type": "mouse", 
                                     "event": "move", 
@@ -1452,8 +1451,7 @@ class EditorParserMixin:
                 pic_name = pic_name.replace(region_match.group(0), '').strip()
             # 強降：只取第一個逗點前的部分作為圖片名稱
             pic_name = pic_name.split(',')[0].strip()
-            # 強力清理：移除多餘空白
-            pic_name = re.sub(r'\s+', '', pic_name).strip()
+            pic_name = pic_name.strip()
             
             #  v2.8.3+: 支援 AI 標註 (AI:name)
             is_ai = pic_name.startswith('AI:')
@@ -1630,8 +1628,7 @@ class EditorParserMixin:
             #  新增：先取第一個逗點前的部分作為圖片名稱，防範延遲參數被黏入 (Bug 修復)
             pic_name = pic_name.split(',')[0].strip()
             
-            #  強力清理：移除所有逗點和多餘空白
-            pic_name = re.sub(r'[,\s]+', '', pic_name).strip()
+            pic_name = pic_name.strip()
             
             # 查找對應的圖片檔案
             image_file = self._find_pic_image_file(pic_name)

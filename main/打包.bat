@@ -3,6 +3,7 @@ setlocal EnableExtensions EnableDelayedExpansion
 pushd "%~dp0" || exit /b 1
 REM ===================================================================
 REM ChroLens_Mimic Auto Package Tool
+REM ChroLens_Mimic v2.8.9
 REM ===================================================================
 chcp 65001 >nul
 title ChroLens_Mimic Package Tool

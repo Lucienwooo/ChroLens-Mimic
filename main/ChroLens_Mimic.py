@@ -2953,7 +2953,7 @@ class RecorderApp(tb.Window):
 
     def show_about_dialog(self):
         try:
-            about.show_about(self)
+            about.show_about(self, VERSION)
         except Exception as e:
             print(f"顯示 about 視窗失敗: {e}")
     

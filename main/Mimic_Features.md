@@ -28,7 +28,7 @@
 - **`ui/editor_flowchart.py`**：流程圖生成工具。是編輯器用來繪製視覺化流程圖的擴充模組。
 - **按鍵捕捉對話框**：目前由 `ui/text_script_editor.py` 內的 `KeyCaptureDialog` 提供；舊版獨立模組已移至 `backup/main/ui/key_dialog.py`。
 - **`ui/window_selector.py`**：提供使用者選擇系統視窗的介面。
-- **`ui/about.py`, `version_info_dialog.py`**：關於我們、版本資訊的簡單展示視窗。
+- **`ui/about.py`, `version_info_dialog.py`**：關於我們、社群與贊助連結、QR Code 及版本資訊視窗。
 
 ### 5. 工具與底層邏輯 (utils)
 

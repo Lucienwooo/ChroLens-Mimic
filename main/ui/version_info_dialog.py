@@ -14,6 +14,7 @@ from tkinter import messagebox, scrolledtext
 import threading
 import os
 import sys
+import time
 
 try:
     from utils.utils import apply_mimic_window_style, get_icon_path, set_window_icon, MIMIC_COLORS
@@ -346,7 +347,6 @@ class VersionInfoDialog(tb.Toplevel):
             # 模擬解壓縮進度
             for i in range(40, 70, 5):
                 self.after(0, lambda p=i: self.progress_bar.config(value=p))
-                import time
                 time.sleep(0.1)
             
             extract_dir = self.version_manager.extract_update(zip_path)
@@ -504,4 +504,3 @@ class VersionInfoDialog(tb.Toplevel):
         
         # 在背景執行緒中執行更新
         threading.Thread(target=self._perform_update, daemon=True).start()
-

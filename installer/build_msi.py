@@ -3,10 +3,8 @@ ChroLens Mimic MSI 構建腳本
 自動化整個構建流程
 """
 
-import os
 import sys
 import subprocess
-import shutil
 from pathlib import Path
 
 
@@ -36,13 +34,21 @@ class MSIBuilder:
     def build_exe(self):
         """步驟 1：使用 PyInstaller 構建程式"""
         print("\n=== 步驟 1：構建 PyInstaller 程式 ===")
-        os.chdir(self.main_dir)
-        
-        result = subprocess.run([sys.executable, "build.py"], capture_output=True)
+        result = subprocess.run(
+            ["cmd.exe", "/c", "打包.bat", "/nopause"],
+            cwd=self.main_dir,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
         
         if result.returncode != 0:
             print(" PyInstaller 構建失敗")
-            print(result.stderr.decode('utf-8', errors='ignore'))
+            if result.stdout:
+                print(result.stdout)
+            if result.stderr:
+                print(result.stderr)
             return False
         
         print(" PyInstaller 構建完成")
@@ -51,7 +57,6 @@ class MSIBuilder:
     def harvest_files(self):
         """步驟 2：使用 Heat 收集檔案清單"""
         print("\n=== 步驟 2：使用 Heat 收集 _internal 檔案 ===")
-        os.chdir(self.installer_dir)
         
         internal_dir = self.dist_dir / "_internal"
         if not internal_dir.exists():
@@ -71,7 +76,12 @@ class MSIBuilder:
             "-out", "InternalFiles.wxs"
         ]
         
-        result = subprocess.run(cmd, capture_output=True, text=True)
+        result = subprocess.run(
+            cmd,
+            cwd=self.installer_dir,
+            capture_output=True,
+            text=True,
+        )
         
         if result.returncode != 0:
             print(" Heat 執行失敗")
@@ -80,27 +90,11 @@ class MSIBuilder:
         
         print(" InternalFiles.wxs 生成完成")
         
-        # 修正 InternalFiles.wxs 中的路徑
-        self._fix_internal_files_wxs()
         return True
-    
-    def _fix_internal_files_wxs(self):
-        """修正 Heat 生成的 WXS 中的路徑"""
-        wxs_path = self.installer_dir / "InternalFiles.wxs"
-        content = wxs_path.read_text(encoding='utf-8')
-        
-        # Heat 會生成 SourceDir\_internal，需要改成 SourceDir
-        content = content.replace(
-            'Source="$(var.SourceDir)\\_internal\\',
-            'Source="$(var.SourceDir)\\_internal\\'
-        )
-        
-        wxs_path.write_text(content, encoding='utf-8')
     
     def compile_wxs(self):
         """步驟 3：編譯 WXS 為 WIXOBJ"""
         print("\n=== 步驟 3：編譯 WXS 檔案 ===")
-        os.chdir(self.installer_dir)
         
         # 編譯 Product.wxs
         print("編譯 Product.wxs...")
@@ -113,7 +107,12 @@ class MSIBuilder:
             "-ext", "WixUIExtension"
         ]
         
-        result = subprocess.run(cmd_product, capture_output=True, text=True)
+        result = subprocess.run(
+            cmd_product,
+            cwd=self.installer_dir,
+            capture_output=True,
+            text=True,
+        )
         if result.returncode != 0:
             print(" Product.wxs 編譯失敗")
             print(result.stderr)
@@ -128,7 +127,12 @@ class MSIBuilder:
             "-arch", "x64"
         ]
         
-        result = subprocess.run(cmd_internal, capture_output=True, text=True)
+        result = subprocess.run(
+            cmd_internal,
+            cwd=self.installer_dir,
+            capture_output=True,
+            text=True,
+        )
         if result.returncode != 0:
             print(" InternalFiles.wxs 編譯失敗")
             print(result.stderr)
@@ -140,7 +144,6 @@ class MSIBuilder:
     def link_msi(self):
         """步驟 4：連結成 MSI"""
         print("\n=== 步驟 4：連結 MSI 安裝程式 ===")
-        os.chdir(self.installer_dir)
         
         msi_name = f"ChroLens_Mimic_{self.version}.msi"
         
@@ -153,7 +156,12 @@ class MSIBuilder:
             "-spdb"  # 壓制 PDB 生成
         ]
         
-        result = subprocess.run(cmd, capture_output=True, text=True)
+        result = subprocess.run(
+            cmd,
+            cwd=self.installer_dir,
+            capture_output=True,
+            text=True,
+        )
         
         if result.returncode != 0:
             print(" MSI 連結失敗")
@@ -173,7 +181,6 @@ class MSIBuilder:
     def clean_temp_files(self):
         """清理臨時檔案"""
         print("\n=== 清理臨時檔案 ===")
-        os.chdir(self.installer_dir)
         
         patterns = ["*.wixobj", "*.wixpdb", "InternalFiles.wxs"]
         for pattern in patterns:

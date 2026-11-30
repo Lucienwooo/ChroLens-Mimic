@@ -98,21 +98,6 @@
         </ComponentGroup>
     </Fragment>
     
-    <!-- _internal 目錄的所有檔案 -->
-    <Fragment>
-        <ComponentGroup Id="InternalFiles" Directory="INSTALLFOLDER">
-            <!-- 
-                注意：實際使用時需要用 heat.exe 工具自動生成 _internal 目錄的所有檔案
-                命令：heat dir "dist\ChroLens_Mimic\_internal" 
-                          -cg InternalFiles 
-                          -dr INSTALLFOLDER 
-                          -var var.SourceDir 
-                          -gg -sfrag -srd -out InternalFiles.wxs
-            -->
-            <!-- 這裡僅為示例，實際會由 heat.exe 生成 -->
-        </ComponentGroup>
-    </Fragment>
-    
     <!-- 開始功能表捷徑 -->
     <Fragment>
         <DirectoryRef Id="ApplicationProgramsFolder">

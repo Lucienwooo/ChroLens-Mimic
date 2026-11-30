@@ -6,6 +6,16 @@ export interface Version {
 
 export const versionData: Version[] = [
     {
+        version: "v2.9.0",
+        date: "2026-12-01",
+        changes: [
+            "圖片辨識__改善多尺度比對與灰白圖示色彩驗證，並防止點到遮住目標視窗的其他視窗",
+            "手把支援__支援 XInput 錄製、編輯器手把指令與虛擬 Xbox 手把播放",
+            "腳本編輯__修復方向鍵誤存、按鍵捕捉及子資料夾圖片參照",
+            "OCR 與啟動__加入 RapidOCR，延後大型視覺套件載入"
+        ]
+    },
+    {
         version: "v2.7.8",
         date: "2026-04-17",
         changes: [

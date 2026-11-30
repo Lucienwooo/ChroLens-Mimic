@@ -25,7 +25,14 @@ class PynputHotkeyManager:
         try:
             # 功能鍵
             if hasattr(key, 'name'):
-                return key.name.lower()
+                name = key.name.lower()
+                aliases = {
+                    'ctrl_l': 'ctrl', 'ctrl_r': 'ctrl',
+                    'alt_l': 'alt', 'alt_r': 'alt',
+                    'shift_l': 'shift', 'shift_r': 'shift',
+                    'cmd_l': 'win', 'cmd_r': 'win',
+                }
+                return aliases.get(name, name)
             # 字符鍵
             if hasattr(key, 'char') and key.char:
                 return key.char.lower()
@@ -49,8 +56,8 @@ class PynputHotkeyManager:
                 normalized.append('alt')
             elif part in ['shift']:
                 normalized.append('shift')
-            elif part in ['win', 'cmd', 'super']:
-                normalized.append('cmd')
+            elif part in ['win', 'windows', 'cmd', 'super']:
+                normalized.append('win')
             else:
                 normalized.append(part)
         return normalized

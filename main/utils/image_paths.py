@@ -1,7 +1,64 @@
 import os
+from collections import defaultdict
 
 
 IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".bmp", ".gif")
+
+
+def normalize_image_reference(image_name):
+    """Return the portable, extension-free image name used by script commands."""
+    if not image_name:
+        return image_name
+
+    normalized_name = os.fspath(image_name).strip().replace("\\", "/")
+    base_name = normalized_name.rsplit("/", 1)[-1]
+    stem, extension = os.path.splitext(base_name)
+    return stem if extension.casefold() in IMAGE_EXTENSIONS else base_name
+
+
+class ImageReferenceIndex:
+    """Read-only image reference index used to diagnose portable script references."""
+
+    def __init__(self, images_dir):
+        self.images_dir = os.path.abspath(images_dir) if images_dir else ""
+        self.by_reference = {}
+        self.by_name = {}
+
+    def refresh(self):
+        by_reference = {}
+        by_name = defaultdict(list)
+        if not self.images_dir or not os.path.isdir(self.images_dir):
+            self.by_reference = by_reference
+            self.by_name = {}
+            return
+
+        for current_root, dirs, filenames in os.walk(self.images_dir):
+            dirs[:] = sorted(directory for directory in dirs if not directory.startswith("."))
+            for filename in sorted(filenames, key=str.casefold):
+                if not filename.casefold().endswith(IMAGE_EXTENSIONS):
+                    continue
+                full_path = os.path.join(current_root, filename)
+                relative_path = os.path.relpath(full_path, self.images_dir).replace("\\", "/")
+                reference = normalize_image_reference(relative_path)
+                by_reference[relative_path.casefold()] = full_path
+                by_name[reference.casefold()].append(relative_path)
+
+        self.by_reference = by_reference
+        self.by_name = dict(by_name)
+
+    def diagnose(self, references):
+        """Return missing and ambiguous references without changing resolution behavior."""
+        self.refresh()
+        issues = []
+        for reference in sorted({item for item in references if isinstance(item, str) and item.strip()}):
+            normalized = reference.replace("\\", "/").strip()
+            basename = normalize_image_reference(normalized).casefold()
+            matches = self.by_name.get(basename, [])
+            if not resolve_image_path(normalized, self.images_dir):
+                issues.append(("missing", reference, ()))
+            elif "/" not in normalized and len(matches) > 1:
+                issues.append(("ambiguous", reference, tuple(matches)))
+        return issues
 
 
 def resolve_image_path(image_name, images_dir):
@@ -40,7 +97,9 @@ def resolve_image_path(image_name, images_dir):
             filename_lower = filename.casefold()
             stem = os.path.splitext(filename_lower)[0]
 
-            if relative_name == normalized_name.casefold():
+            relative_stem = os.path.splitext(relative_name)[0]
+            normalized_query = normalized_name.casefold()
+            if relative_name == normalized_query or relative_stem == normalized_query:
                 priority = 0
             elif filename_lower == query or stem == query_stem:
                 priority = 1

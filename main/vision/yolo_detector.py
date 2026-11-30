@@ -106,6 +106,8 @@ class YOLODetector:
             return False
         
         try:
+            from ultralytics import YOLO
+
             # 使用預設或指定的模型
             self.model_path = model_path or self.DEFAULT_MODEL
             

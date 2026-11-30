@@ -308,7 +308,7 @@ class MultiScaleMatcher:
     def _build_scale_list(self, fast_mode: bool) -> list:
         """建立搜尋尺度列表，優先包含系統 DPI 縮放比。"""
         if fast_mode:
-            return [0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.125, 2.25]
+            return [1.0, 0.5, 0.75, 1.25, 1.5, 1.75, 2.0, 2.125, 2.25]
         else:
             # 完整模式
             scales = list(self._FULL_SCALES)
@@ -350,9 +350,10 @@ class MultiScaleMatcher:
             best_loc = None
             best_size = None
             best_scale = 1.0
+            best_raw = -1.0
 
             def match_scale(scale):
-                nonlocal best_val, best_loc, best_size, best_scale, best_mask
+                nonlocal best_val, best_loc, best_size, best_scale, best_mask, best_raw
                 tw_s = int(round(template_gray.shape[1] * scale))
                 th_s = int(round(template_gray.shape[0] * scale))
 
@@ -377,40 +378,68 @@ class MultiScaleMatcher:
                 else:
                     result = cv2.matchTemplate(screen_gray, t_scaled, cv2.TM_CCOEFF_NORMED)
 
-                _, max_val, _, max_loc = cv2.minMaxLoc(result)
-                if m_scaled is not None:
-                    max_val = _validate_masked_match(
-                        screen_gray, t_scaled, m_scaled, max_loc, max_val
-                    )
-                if max_val > best_val:
-                    best_val = max_val
-                    best_loc = max_loc
-                    best_size = (tw_s, th_s)
-                    best_scale = scale
-                    best_mask = m_scaled
+                candidate_limit = 3 if self.use_hsv_verify and screen_bgr is not None and template_bgr is not None else 1
+                for _ in range(candidate_limit):
+                    _, raw_val, _, max_loc = cv2.minMaxLoc(result)
+                    if np.isfinite(raw_val):
+                        best_raw = max(best_raw, raw_val)
+                    if raw_val < self.threshold:
+                        break
+
+                    max_val = raw_val
+                    if m_scaled is not None:
+                        max_val = _validate_masked_match(
+                            screen_gray, t_scaled, m_scaled, max_loc, raw_val
+                        )
+
+                    color_ok = True
+                    if self.use_hsv_verify and screen_bgr is not None and template_bgr is not None:
+                        color_ok = self._verify_hsv(
+                            screen_bgr,
+                            template_bgr,
+                            max_loc[0],
+                            max_loc[1],
+                            tw_s,
+                            th_s,
+                            scale,
+                            m_scaled,
+                        )
+
+                    if color_ok and max_val >= self.threshold:
+                        if max_val > best_val:
+                            best_val = max_val
+                            best_loc = max_loc
+                            best_size = (tw_s, th_s)
+                            best_scale = scale
+                            best_mask = m_scaled
+                        break
+
+                    x, y = max_loc
+                    half_width = max(1, tw_s // 2)
+                    half_height = max(1, th_s // 2)
+                    result[
+                        max(0, y - half_height):min(result.shape[0], y + half_height + 1),
+                        max(0, x - half_width):min(result.shape[1], x + half_width + 1),
+                    ] = -1.0
 
             best_mask = None
             for scale in scales:
                 match_scale(scale)
+                # 只有原尺寸、經色彩驗證的高信心候選才提早結束。
+                if fast_mode and scale == 1.0 and best_loc is not None and best_val >= max(self.threshold, 0.97):
+                    break
 
-            if fast_mode and best_val < self.threshold and best_val >= 0.14:
+            if fast_mode and best_val < self.threshold and (best_raw >= 0.14 or best_raw < 0):
                 for scale in (0.33, 0.35, 0.36, 0.37, 0.38, 0.4, 0.45, 0.5, 0.6, 0.7, 2.5, 2.6, 2.7, 2.8, 3.0):
                     if scale not in scales:
                         match_scale(scale)
 
             if best_val < self.threshold or best_loc is None:
-                self._log(f"[MultiScaleMatcher] 未達閾值 (最高={best_val:.3f}, 閾值={self.threshold})")
+                self._log(f"[MultiScaleMatcher] 未達閾值 (最高原始分數={best_raw:.3f}, 閾值={self.threshold})")
                 return None
 
             tw, th = best_size
             x, y = best_loc
-
-            # HSV 色彩驗證（若提供 BGR 圖）
-            if self.use_hsv_verify and screen_bgr is not None and template_bgr is not None:
-                hsv_ok = self._verify_hsv(screen_bgr, template_bgr, x, y, tw, th, best_scale, best_mask)
-                if not hsv_ok:
-                    self._log(f"[MultiScaleMatcher] HSV 色彩驗證失敗，跳過此匹配")
-                    return None
 
             cx = x + tw // 2 + region_offset[0]
             cy = y + th // 2 + region_offset[1]
@@ -459,8 +488,20 @@ class MultiScaleMatcher:
 
             # 計算 H 通道直方圖（最能區分顏色）
             h_bins = 36  # 每 10 度一個 bin
-            hist_s = cv2.calcHist([hsv_screen], [0], mask, [h_bins], [0, 180])
-            hist_t = cv2.calcHist([hsv_tmpl],  [0], mask, [h_bins], [0, 180])
+            color_t = cv2.inRange(hsv_tmpl, (0, 60, 40), (179, 255, 255))
+            color_s = cv2.inRange(hsv_screen, (0, 60, 40), (179, 255, 255))
+            if mask is not None:
+                valid_mask = np.where(mask > 0, 255, 0).astype(np.uint8)
+                color_t = cv2.bitwise_and(color_t, valid_mask)
+                color_s = cv2.bitwise_and(color_s, valid_mask)
+            if cv2.countNonZero(color_t) >= 0.05 * color_t.size:
+                if cv2.countNonZero(color_s) < 0.05 * color_s.size:
+                    return False
+                hist_s = cv2.calcHist([hsv_screen], [0], color_s, [h_bins], [0, 180])
+                hist_t = cv2.calcHist([hsv_tmpl], [0], color_t, [h_bins], [0, 180])
+            else:
+                hist_s = cv2.calcHist([hsv_screen], [0], mask, [h_bins], [0, 180])
+                hist_t = cv2.calcHist([hsv_tmpl], [0], mask, [h_bins], [0, 180])
             cv2.normalize(hist_s, hist_s)
             cv2.normalize(hist_t, hist_t)
             corr = cv2.compareHist(hist_s, hist_t, cv2.HISTCMP_CORREL)
@@ -473,10 +514,31 @@ class MultiScaleMatcher:
                 hsv_threshold = 0.30
 
             self._log(f"[MultiScaleMatcher] HSV 色彩相關度: {corr:.3f} (動態閾值: {hsv_threshold:.2f}, S_mean: {s_mean:.1f})")
-            return corr >= hsv_threshold
+            if corr >= hsv_threshold:
+                return True
+
+            # 灰白文字或圖示常疊在會變色的背景上；只在前景近乎無色且
+            # 整體結構高度一致時，才允許背景色不同，避免放寬彩色目標。
+            gray_tmpl = cv2.cvtColor(tmpl, cv2.COLOR_BGR2GRAY)
+            gray_matched = cv2.cvtColor(matched, cv2.COLOR_BGR2GRAY)
+            _, foreground = cv2.threshold(gray_tmpl, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+            if mask is not None:
+                foreground = cv2.bitwise_and(foreground, np.where(mask > 0, 255, 0).astype(np.uint8))
+            fraction = cv2.countNonZero(foreground) / foreground.size
+            saturated_fraction = float(np.mean(hsv_tmpl[:, :, 1] > 80))
+            if 0.05 <= fraction <= 0.5 and saturated_fraction < 0.05:
+                template_saturation = cv2.mean(hsv_tmpl, mask=foreground)[1]
+                matched_saturation = cv2.mean(hsv_screen, mask=foreground)[1]
+                structural_score = float(cv2.matchTemplate(gray_matched, gray_tmpl, cv2.TM_CCOEFF_NORMED)[0, 0])
+                if (template_saturation < 20 and matched_saturation < 25
+                        and np.std(gray_tmpl) >= 10 and np.isfinite(structural_score)
+                        and structural_score >= 0.94):
+                    self._log(f"[MultiScaleMatcher] 灰白前景驗證通過，結構相似度={structural_score:.3f}")
+                    return True
+            return False
         except Exception as e:
             self._log(f"[MultiScaleMatcher] HSV 驗證錯誤: {e}")
-            return True  # 錯誤時不阻擋
+            return False
 
 
 # ─────────────────────────────────────────────
@@ -779,9 +841,7 @@ class HybridMatcher:
 
         # 確保模板不大於截圖
         if tmpl_gray.shape[0] > scr_gray.shape[0] or tmpl_gray.shape[1] > scr_gray.shape[1]:
-            self._log(f"[HybridMatcher] 模板 ({tmpl_gray.shape[1]}x{tmpl_gray.shape[0]}) "
-                      f"大於截圖 ({scr_gray.shape[1]}x{scr_gray.shape[0]})")
-            return None
+            self._log("[HybridMatcher] 模板大於搜尋範圍，嘗試縮小尺度比對")
 
         sh, sw = scr_gray.shape[:2]
         self._log(f"[HybridMatcher] 截圖尺寸={sw}x{sh}, 模板={tmpl_gray.shape[1]}x{tmpl_gray.shape[0]}")
@@ -813,12 +873,27 @@ class HybridMatcher:
             if local_match is not None:
                 max_val, max_loc = local_match
                 if max_val >= th:
-                    cx = lx1 + max_loc[0] + tmpl_gray.shape[1] // 2 + offset[0]
-                    cy = ly1 + max_loc[1] + tmpl_gray.shape[0] // 2 + offset[1]
-                    self._local_cache[image_name] = (cx - offset[0], cy - offset[1])
-                    dt = (time.perf_counter() - t0) * 1000
-                    self._log(f"[HybridMatcher] 局部記憶追蹤成功 ({cx},{cy}) 信心度={max_val:.3f} 耗時={dt:.1f}ms")
-                    return (cx, cy)
+                    color_ok = (
+                        not self._multi.use_hsv_verify
+                        or self._multi._verify_hsv(
+                            scr_bgr[ly1:ly2, lx1:lx2],
+                            tmpl_bgr,
+                            max_loc[0],
+                            max_loc[1],
+                            tmpl_gray.shape[1],
+                            tmpl_gray.shape[0],
+                            1.0,
+                            tmpl_mask,
+                        )
+                    )
+                    if color_ok:
+                        cx = lx1 + max_loc[0] + tmpl_gray.shape[1] // 2 + offset[0]
+                        cy = ly1 + max_loc[1] + tmpl_gray.shape[0] // 2 + offset[1]
+                        self._local_cache[image_name] = (cx - offset[0], cy - offset[1])
+                        dt = (time.perf_counter() - t0) * 1000
+                        self._log(f"[HybridMatcher] Local cache match ({cx},{cy}) score={max_val:.3f} elapsed={dt:.1f}ms")
+                        return (cx, cy)
+                    self._local_cache.pop(image_name, None)
                 else:
                     self._log("[HybridMatcher] 局部記憶追蹤失敗，退回全螢幕搜尋")
                     self._local_cache.pop(image_name, None)
@@ -828,11 +903,27 @@ class HybridMatcher:
             result = self._exact.find(scr_gray, tmpl_gray, region_offset=offset)
             if result:
                 cx, cy, acc = result
-                self._local_cache[image_name] = (cx - offset[0], cy - offset[1])
-                dt = (time.perf_counter() - t0) * 1000
-                self._log(f"[HybridMatcher] ExactMatcher 成功 ({cx},{cy}) "
-                          f"準確率={acc:.3f} 耗時={dt:.1f}ms")
-                return (cx, cy)
+                exact_x = cx - offset[0] - tmpl_gray.shape[1] // 2
+                exact_y = cy - offset[1] - tmpl_gray.shape[0] // 2
+                color_ok = (
+                    not self._multi.use_hsv_verify
+                    or self._multi._verify_hsv(
+                        scr_bgr,
+                        tmpl_bgr,
+                        exact_x,
+                        exact_y,
+                        tmpl_gray.shape[1],
+                        tmpl_gray.shape[0],
+                        1.0,
+                        tmpl_mask,
+                    )
+                )
+                if color_ok:
+                    self._local_cache[image_name] = (cx - offset[0], cy - offset[1])
+                    dt = (time.perf_counter() - t0) * 1000
+                    self._log(f"[HybridMatcher] ExactMatcher match ({cx},{cy}) score={acc:.3f} elapsed={dt:.1f}ms")
+                    return (cx, cy)
+                self._log("[HybridMatcher] Exact grayscale candidate rejected by color verification")
 
         # ── 全螢幕影像金字塔快速比對 (若為快速模式且解析度寬度大於 1920，執行 0.5 倍粗比對 + 細比對) ──
         if fast_mode and sw > 1920:
@@ -879,21 +970,31 @@ class HybridMatcher:
                                 scr_fine_gray, tmpl_gray, tmpl_mask, fine_loc, fine_max
                             )
                         if fine_max >= th:
-                            cx = fx1 + fine_loc[0] + tw_t // 2 + offset[0]
-                            cy = fy1 + fine_loc[1] + th_t // 2 + offset[1]
-                            self._local_cache[image_name] = (cx - offset[0], cy - offset[1])
-                            dt = (time.perf_counter() - t0) * 1000
-                            self._log(f"[HybridMatcher] 金字塔極速比對成功 ({cx},{cy}) 信心度={fine_max:.3f} 耗時={dt:.1f}ms")
-                            return (cx, cy)
+                            color_ok = (
+                                not self._multi.use_hsv_verify
+                                or self._multi._verify_hsv(
+                                    scr_bgr[fy1:fy2, fx1:fx2],
+                                    tmpl_bgr,
+                                    fine_loc[0],
+                                    fine_loc[1],
+                                    tw_t,
+                                    th_t,
+                                    1.0,
+                                    tmpl_mask,
+                                )
+                            )
+                            if color_ok:
+                                cx = fx1 + fine_loc[0] + tw_t // 2 + offset[0]
+                                cy = fy1 + fine_loc[1] + th_t // 2 + offset[1]
+                                self._local_cache[image_name] = (cx - offset[0], cy - offset[1])
+                                dt = (time.perf_counter() - t0) * 1000
+                                self._log(f"[HybridMatcher] Pyramid fast match ({cx},{cy}) score={fine_max:.3f} elapsed={dt:.1f}ms")
+                                return (cx, cy)
             except Exception as pyr_err:
                 self._log(f"[HybridMatcher] 金字塔比對出錯: {pyr_err}，退回傳統比對")
 
         # ── 策略 2: 傳統多尺度/單尺度比對 ──
         self._multi.threshold = th
-        original_use_hsv = self._multi.use_hsv_verify
-        if fast_mode:
-            self._multi.use_hsv_verify = False
-            
         result2 = self._multi.find(
             scr_gray, tmpl_gray,
             mask=tmpl_mask,
@@ -902,8 +1003,6 @@ class HybridMatcher:
             region_offset=offset,
             fast_mode=fast_mode
         )
-        
-        self._multi.use_hsv_verify = original_use_hsv
         
         if result2:
             cx, cy, conf, scale = result2

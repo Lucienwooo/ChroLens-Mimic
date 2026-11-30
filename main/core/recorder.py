@@ -910,7 +910,7 @@ class CoreRecorder:
         self.logger(f"[{time.ctime()}] 停止錄製（等待事件處理完成...）")
         
         #  智能軌跡壓縮：停止錄製時自動簡化滑鼠軌跡
-        if hasattr(self, 'simplify_trajectory') and self.simplify_trajectory:
+        if hasattr(self, 'simplify_trajectory') and self.simplify_trajectory and hasattr(self, '_compress_mouse_trajectories'):
             self._compress_mouse_trajectories()
         
         #  穩定性增強：使用鎖保護 keyboard hook 清理，並添加重試機制
@@ -1001,7 +1001,15 @@ class CoreRecorder:
                         k_events = keyboard.stop_recording()
                         if not hasattr(self, "_paused_k_events"):
                             self._paused_k_events = []
-                        self._paused_k_events.extend(k_events)
+                        self._paused_k_events.extend(
+                            {
+                                'type': 'keyboard',
+                                'event': event.event_type,
+                                'name': event.name,
+                                'time': event.time,
+                            }
+                            for event in k_events
+                        )
                         self._keyboard_recording = False
                         self.logger("[暫停] 鍵盤錄製已暫停")
                     except Exception as e:
@@ -1043,6 +1051,10 @@ class CoreRecorder:
     def _record_loop(self):
         """錄製主迴圈"""
         try:
+            from core.gamepad import read_states, record_changes
+            gamepad_events = []
+            gamepad_previous = {}
+            gamepad_index = None
             self._mouse_events = []
             self._recording_mouse = True
             self._record_start_time = time.time()
@@ -1186,6 +1198,14 @@ class CoreRecorder:
 
             # 持續記錄滑鼠移動
             while self.recording:
+                states = read_states()
+                if gamepad_index is None and states:
+                    gamepad_index = min(states)
+                    gamepad_previous = {gamepad_index: states[gamepad_index]}
+                current = {gamepad_index: states[gamepad_index]} if gamepad_index in states else {}
+                if not self.paused:
+                    gamepad_events.extend(record_changes(gamepad_previous, current))
+                    gamepad_previous = current
                 if not self.paused:
                     now = time.time()
                     pos = mouse_ctrl.position
@@ -1248,7 +1268,7 @@ class CoreRecorder:
 
             # 合併所有事件並排序
             self.events = sorted(
-                filtered_k_events + self._mouse_events,
+                filtered_k_events + self._mouse_events + gamepad_events,
                 key=lambda e: e['time']
             )
 
@@ -1276,7 +1296,7 @@ class CoreRecorder:
             import traceback
             self.logger(f"詳細錯誤: {traceback.format_exc()}")
 
-    def play(self, speed=1.0, repeat=1, repeat_time_limit=None, repeat_interval=0, on_event=None, jitter_mode=False, random_pos=False):
+    def play(self, speed=1.0, repeat=1, repeat_time_limit=None, repeat_interval=0, on_event=None, jitter_mode=False, random_pos=False, repeat_time_cycle=False):
         """開始執行錄製的事件
         
         Args:
@@ -1284,6 +1304,7 @@ class CoreRecorder:
             repeat: 重複次數（-1 表示無限重複）
             repeat_time_limit: 總運作時間限制（秒），優先於 repeat
             repeat_interval: 每次重複之間的間隔（秒）
+            repeat_time_cycle: 將 repeat_time_limit 視為每個執行週期的工作時間，結束後休息 repeat_interval 並循環
             on_event: 事件回調函數
             jitter_mode: 是否開啟時間抖動
             random_pos: 是否開啟座標隨機
@@ -1315,7 +1336,7 @@ class CoreRecorder:
         self._playback_speed = speed
         self._play_thread = threading.Thread(
             target=self._play_loop,
-            args=(speed, repeat, repeat_time_limit, repeat_interval, on_event),
+            args=(speed, repeat, repeat_time_limit, repeat_interval, on_event, repeat_time_cycle),
             daemon=True
         )
         self._play_thread.start()
@@ -1372,7 +1393,7 @@ class CoreRecorder:
         except Exception:
             pass
 
-    def _play_loop(self, speed, repeat, repeat_time_limit, repeat_interval, on_event):
+    def _play_loop(self, speed, repeat, repeat_time_limit, repeat_interval, on_event, repeat_time_cycle=False):
         self.scale_x = 1.0
         self.scale_y = 1.0
         """執行主迴圈（強化版 - 支援時間限制優先，修復點擊其他視窗導致停止的問題）
@@ -1389,8 +1410,31 @@ class CoreRecorder:
             self._current_repeat_count = 0
             play_start_time = time.time()
             
+            if repeat_time_cycle and repeat_time_limit and repeat_time_limit > 0:
+                self.logger(
+                    f"[\u6642\u9593\u9031\u671f] \u57f7\u884c {repeat_time_limit:.1f} \u79d2\uff0c"
+                    f"\u4f11\u606f {repeat_interval:.1f} \u79d2\u5f8c\u91cd\u65b0\u958b\u59cb"
+                )
+                r = 0
+                while self.playing:
+                    work_deadline = time.monotonic() + repeat_time_limit
+                    self._time_cycle_phase = "running"
+                    self._time_cycle_deadline = work_deadline
+                    while self.playing and time.monotonic() < work_deadline:
+                        self._current_repeat_count = r
+                        self._execute_single_round(speed, on_event)
+                        r += 1
+
+                    if not self.playing:
+                        break
+                    if repeat_interval > 0:
+                        rest_deadline = time.monotonic() + repeat_interval
+                        self._time_cycle_phase = "resting"
+                        self._time_cycle_deadline = rest_deadline
+                        while self.playing and time.monotonic() < rest_deadline:
+                            time.sleep(min(0.1, max(0, rest_deadline - time.monotonic())))
             #  核心修復：時間限制優先於次數限制
-            if repeat_time_limit and repeat_time_limit > 0:
+            elif repeat_time_limit and repeat_time_limit > 0:
                 # 時間限制模式：在時間內無限重複
                 self.logger(f"[時間限制模式] 將在 {repeat_time_limit:.1f} 秒內重複執行")
                 r = 0
@@ -1458,6 +1502,8 @@ class CoreRecorder:
         except Exception as ex:
             self.logger(f"執行迴圈錯誤: {ex}")
         finally:
+            self._time_cycle_phase = None
+            self._time_cycle_deadline = None
             self.playing = False
             self._current_repeat_count = 0
             #  修復：執行結束後確保所有按鍵都被釋放
@@ -1511,9 +1557,9 @@ class CoreRecorder:
                         ch = ctypes.windll.user32.GetSystemMetrics(1)
                         self.scale_x = cw / bw
                         self.scale_y = ch / bh
-                        self.log_msg(f"[解析度自適應] 基準:{bw}x{bh}, 當前:{cw}x{ch}, 縮放: x={self.scale_x:.3f}, y={self.scale_y:.3f}")
+                        self._log(f"[解析度自適應] 基準:{bw}x{bh}, 當前:{cw}x={self.scale_x:.3f}, y={self.scale_y:.3f}")
                     except Exception as e:
-                        self.log_msg(f"[解析度自適應] 解析錯誤: {e}")
+                        self._log(f"[解析度自適應] 解析錯誤: {e}", "warning")
         
         #  標籤重複計數器 {'label_name': {'count': N, 'start_idx': idx}}
         label_repeat_tracker = {}
@@ -1750,6 +1796,17 @@ class CoreRecorder:
         Returns:
             執行結果，可能是 None, 'stop', 或 ('jump', label, count)
         """
+        if event.get('type') == 'gamepad':
+            try:
+                if getattr(self, '_virtual_gamepad', None) is None:
+                    from core.gamepad import VirtualGamepad
+                    self._virtual_gamepad = VirtualGamepad()
+                self._virtual_gamepad.apply(event)
+            except Exception as exc:
+                self.logger(f"[手把] 虛擬手把執行失敗，請確認 vgamepad 與 ViGEmBus 已安裝: {exc}")
+                self.playing = False
+                return 'stop'
+            return
         # 如果啟用滑鼠模式，直接使用前景模式（控制真實滑鼠）
         if self._mouse_mode:
             return self._execute_event(event)
@@ -2650,6 +2707,9 @@ class CoreRecorder:
                                     self.logger(f"[彈性點擊] 追蹤預測偏移 ({offset_x}, {offset_y})")
                         # center 模式不偏移，直接使用中心點
                     
+                    if self._target_hwnd and not self._is_point_in_target_window(x, y):
+                        self.logger(f"[點擊圖片] 位置 ({x}, {y}) 被其他視窗覆蓋，已跳過點擊")
+                        return
                     # 修復點擊：快速模式下跳過貝茲曲線擬真移動，並將定位與按鍵延遲壓縮至極限
                     is_fast = event.get('fast_mode', True)
                     if self._use_bezier and self._bezier_mover and not is_fast:
@@ -3840,6 +3900,12 @@ class CoreRecorder:
             except: pass
 
     def _release_pressed_keys(self):
+        gamepad = getattr(self, '_virtual_gamepad', None)
+        if gamepad is not None:
+            try:
+                gamepad.reset()
+            except Exception as exc:
+                self.logger(f"[手把] 釋放按鍵失敗: {exc}")
         """釋放在執行期間可能被 press 但未 release 的按鍵集合"""
         try:
             import keyboard
@@ -5109,7 +5175,7 @@ class CoreRecorder:
             # 移動滑鼠到圖片位置 (啟用快速模式)
             pos = self.find_image_on_screen(target_name, threshold, region, fast_mode=True)
             if pos:
-                mouse.move(pos[0], pos[1])
+                ctypes.windll.user32.SetCursorPos(pos[0], pos[1])
                 self.logger(f"[圖片辨識] 已移動滑鼠至 {target_name}")
                 return True
             else:

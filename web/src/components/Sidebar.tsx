@@ -85,7 +85,7 @@ export default function Sidebar({ theme, onThemeToggle }: SidebarProps) {
       <div className={styles.sidebarFooter}>
         <div className={styles.statusBadge}>
           <div className={styles.pulse}></div>
-          v2.7.8 OK
+          v2.9.0 OK
         </div>
         <div className={styles.themeRow}>
            <ThemeToggle theme={theme} onToggle={onThemeToggle} />

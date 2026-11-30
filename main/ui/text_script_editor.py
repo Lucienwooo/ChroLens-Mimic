@@ -14,8 +14,10 @@ from tkinter import ttk, messagebox, scrolledtext, simpledialog, filedialog
 from tkinter import font as tkfont
 import json
 import os
+import queue
 from utils.db_manager import GalleryDBManager
-from utils.image_paths import resolve_image_path
+from utils.image_paths import ImageReferenceIndex, normalize_image_reference, resolve_image_path
+from ui.font_utils import LINE_SEED_FONT_LOADED, font_tuple
 
 import re
 import sys
@@ -32,37 +34,37 @@ try:
 except ImportError:
     MSS_AVAILABLE = False
 
-#  載入 LINE Seed 字體
-LINE_SEED_FONT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "TTF", "LINESeedTW_TTF_Rg.ttf")
-try:
-    import pyglet
-    if os.path.exists(LINE_SEED_FONT_PATH):
-        pyglet.font.add_file(LINE_SEED_FONT_PATH)
-        LINE_SEED_FONT_LOADED = True
-    else:
-        LINE_SEED_FONT_LOADED = False
-except:
-    LINE_SEED_FONT_LOADED = False
 from utils.utils import apply_mimic_window_style, set_window_icon, MIMIC_COLORS
 
 
-#  字體系統（獨立定義，避免迴圈匯入）
-def font_tuple(size, weight=None, monospace=False):
-    """
-    回傳字體元組
-    :param size: 字體大小
-    :param weight: 字體粗細 (可選)
-    :param monospace: 是否使用等寬字體
-    :return: 字體元組
-    """
-    # 優先使用 LINE Seed 字體
-    if LINE_SEED_FONT_LOADED:
-        fam = "LINE Seed TW"
-    else:
-        fam = "Consolas" if monospace else "Microsoft JhengHei"
-    if weight:
-        return (fam, size, weight)
-    return (fam, size)
+def _apply_mimic_control_style(root):
+    style = ttk.Style(root)
+    style.configure("TButton", font=font_tuple(9), borderwidth=1)
+
+    def apply(widget):
+        try:
+            if isinstance(widget, ttk.Button):
+                button_style = widget.cget("style") or "TButton"
+                style.configure(button_style, font=font_tuple(9), borderwidth=1)
+            elif isinstance(widget, tk.Button):
+                widget.configure(
+                    font=font_tuple(9),
+                    bd=1,
+                    relief="flat",
+                    highlightthickness=0,
+                    padx=6,
+                    pady=2,
+                )
+            elif widget.winfo_class() in {"Frame", "Labelframe"}:
+                if int(widget.cget("bd")) > 1:
+                    widget.configure(bd=1)
+        except (tk.TclError, TypeError, ValueError):
+            pass
+
+        for child in widget.winfo_children():
+            apply(child)
+
+    apply(root)
 
 
 # ========== 智能軌跡過濾器 (v1.0) ==========
@@ -572,7 +574,7 @@ class RelativeMoveDistanceTool(tk.Toplevel):
         self.canvas.create_text(
             w // 2 + 2, 52,
             text=text,
-            font=("Microsoft JhengHei", 24, "bold"),
+            font=font_tuple(24, "bold"),
             fill="black",
             tags="instruction_shadow"
         )
@@ -580,7 +582,7 @@ class RelativeMoveDistanceTool(tk.Toplevel):
         self.canvas.create_text(
             w // 2, 50,
             text=text,
-            font=("Microsoft JhengHei", 24, "bold"),
+            font=font_tuple(24, "bold"),
             fill="white",
             tags="instruction"
         )
@@ -633,7 +635,7 @@ class RelativeMoveDistanceTool(tk.Toplevel):
             self.canvas.create_text(
                 cx + 12, cy + 12,
                 text=dist_text,
-                font=("Consolas", 14, "bold"),
+                font=font_tuple(14, "bold", monospace=True),
                 fill="black",
                 tags="distance_text_shadow",
                 anchor="nw"
@@ -641,7 +643,7 @@ class RelativeMoveDistanceTool(tk.Toplevel):
             self.canvas.create_text(
                 cx + 10, cy + 10,
                 text=dist_text,
-                font=("Consolas", 14, "bold"),
+                font=font_tuple(14, "bold", monospace=True),
                 fill="#FFEB3B",
                 tags="distance_text",
                 anchor="nw"
@@ -728,6 +730,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             "speed": "100",
             "repeat": "1",
             "repeat_time": "00:00:00",
+            "stop_condition": "repeat",
             "repeat_interval": "00:00:00",
             "random_interval": False,
             "script_hotkey": "",
@@ -738,6 +741,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         # 圖片辨識相關資料夾
         self.images_dir = self._get_images_dir()
         os.makedirs(self.images_dir, exist_ok=True)
+        self.image_reference_index = ImageReferenceIndex(self.images_dir)
         
         # 自訂模組資料夾
         self.modules_dir = self._get_modules_dir()
@@ -794,6 +798,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
                 apply(child)
 
         apply(self)
+        _apply_mimic_control_style(self)
 
     def _get_images_dir(self):
         """獲取圖片儲存目錄"""
@@ -922,7 +927,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             command=self._show_command_reference, 
             bg=MIMIC_COLORS["warning"],
             fg="white", 
-            font=font_tuple(9), 
+            font=font_tuple(9),
             padx=15, 
             pady=5
         ).pack(side="right", padx=(1, 0))
@@ -937,19 +942,19 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         main_frame.rowconfigure(1, weight=0, minsize=380)    # 下方固定高度
         
         # ==================== 左上: 快速指令按鈕區 ====================
-        left_frame = tk.Frame(main_frame, bg=MIMIC_COLORS["panel"], relief="groove", bd=2)
+        left_frame = tk.Frame(main_frame, bg=MIMIC_COLORS["panel"], relief="groove", bd=1)
         left_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 1))
         self._create_command_buttons_in_frame(left_frame)
         
         # ==================== 左下: 自訂模組管理 ====================
-        left_bottom_frame = tk.Frame(main_frame, bg=MIMIC_COLORS["panel"], relief="groove", bd=2)
+        left_bottom_frame = tk.Frame(main_frame, bg=MIMIC_COLORS["panel"], relief="groove", bd=1)
         left_bottom_frame.grid(row=1, column=0, sticky="nsew", padx=(0, 1), pady=(1, 0))
         left_bottom_frame.pack_propagate(False)
         
         tk.Label(
             left_bottom_frame,
             text="自訂模組",
-            font=font_tuple(10),
+            font=font_tuple(9),
             bg=MIMIC_COLORS["panel"],
             fg=MIMIC_COLORS["foreground"]
         ).pack(anchor="w", padx=1, pady=(0, 1))
@@ -1018,7 +1023,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         
         self.module_listbox = tk.Listbox(
             list_container,
-            font=font_tuple(10),
+            font=font_tuple(9),
             yscrollcommand=list_scrollbar.set,
             width=35,
             bg=MIMIC_COLORS["input"],
@@ -1115,7 +1120,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         self.eng_mode_check.pack(side="left", padx=(0, 1))
         
         # 使用 LINE Seed 字體
-        editor_font = ("LINE Seed TW", 10) if LINE_SEED_FONT_LOADED else font_tuple(10, monospace=True)
+        editor_font = font_tuple(9) if LINE_SEED_FONT_LOADED else font_tuple(9, monospace=True)
         
         # 創建編輯器容器（用於切換文字/畫布模式）
         self.editor_container = tk.Frame(right_frame, bg=MIMIC_COLORS["panel"])
@@ -1166,7 +1171,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         self.grid_canvas.bind("<Configure>", self._on_grid_canvas_configure)
         
         # 滾輪事件
-        self.grid_canvas.bind_all("<MouseWheel>", self._on_grid_mousewheel)
+        self.bind("<MouseWheel>", self._on_grid_mousewheel, add="+")
         
         # 配對 Scrollbar
         self.grid_canvas.configure(yscrollcommand=self.grid_scrollbar.set)
@@ -1180,7 +1185,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             text="正在載入動作...",
             bg="#1e1e1e",
             fg=MIMIC_COLORS["foreground"],
-            font=font_tuple(10),
+            font=font_tuple(9),
         ).pack(expand=True)
         
         # 儲存每一列資料的列表
@@ -1287,14 +1292,14 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         self.text_editor.tag_config("syntax_picname", foreground="#ce9178")     # 橘色 - 圖片名稱
         self.text_editor.tag_config("syntax_comment", foreground="#7fb069")
         self.text_editor.tag_config("syntax_comment_inline", foreground="#7fb069")     # 綠色 - 註解
-        self.text_editor.tag_config("syntax_module_ref", foreground="#ffd700", font=font_tuple(10, "bold"))  # 金色 - 模組引用
+        self.text_editor.tag_config("syntax_module_ref", foreground="#ffd700", font=font_tuple(9, "bold"))  # 金色 - 模組引用
         
         # 新增：軌跡摺疊相關標籤和配置
         self.text_editor.tag_config("trajectory_hidden", elide=True)
         self.text_editor.tag_config("trajectory_endpoint", foreground="#4ec9b0")
         
         #  新增：標籤範圍摺疊相關標籤和配置
-        self.text_editor.tag_config("label_foldable", foreground="#4ec9b0", font=font_tuple(10, "bold"), underline=1)
+        self.text_editor.tag_config("label_foldable", foreground="#4ec9b0", font=font_tuple(9, "bold"), underline=1)
         self.text_editor.tag_config("label_end", foreground="#587c50", font=font_tuple(9))  # 標籤結束標記
         self.text_editor.tag_config("label_content_hidden", elide=True)  # 隱藏標籤內容
         
@@ -1316,7 +1321,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         self.text_editor.bind("<Button-3>", self._show_context_menu)
         
         # ==================== 右下: 模組內容 ====================
-        module_frame = tk.Frame(main_frame, bg=MIMIC_COLORS["panel"], relief="groove", bd=2)
+        module_frame = tk.Frame(main_frame, bg=MIMIC_COLORS["panel"], relief="groove", bd=1)
         module_frame.grid(row=1, column=1, sticky="nsew", pady=(1, 0))
         module_frame.pack_propagate(False)
         
@@ -1327,7 +1332,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         tk.Label(
             mod_top_frame,
             text="模組內容",
-            font=font_tuple(10),
+            font=font_tuple(9),
             bg=MIMIC_COLORS["panel"],
             fg=MIMIC_COLORS["foreground"]
         ).pack(side="left")
@@ -1345,7 +1350,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         
         self.module_preview = scrolledtext.ScrolledText(
             module_frame,
-            font=font_tuple(10, monospace=True),
+            font=font_tuple(9, monospace=True),
             wrap="none",
             state="normal",
             bg="#1e1e1e",
@@ -1424,11 +1429,11 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         icon_label = tk.Label(msg_frame, text=icon, font=font_tuple(20), bg=MIMIC_COLORS["panel"], fg=color)
         icon_label.pack(side="left", padx=(0, 10))
         
-        msg_label = tk.Label(msg_frame, text=message, font=font_tuple(10), bg=MIMIC_COLORS["panel"], fg=MIMIC_COLORS["foreground"], justify="left", wraplength=300)
+        msg_label = tk.Label(msg_frame, text=message, font=font_tuple(9), bg=MIMIC_COLORS["panel"], fg=MIMIC_COLORS["foreground"], justify="left", wraplength=300)
         msg_label.pack(side="left", fill="both", expand=True)
         
         # 確認按鈕
-        btn = tk.Button(frame, text="確定", font=font_tuple(10), bg=color, fg="white", 
+        btn = tk.Button(frame, text="確定", font=font_tuple(9), bg=color, fg="white",
                        command=dialog.destroy, relief="flat", padx=20, pady=5, cursor="hand2")
         btn.pack()
         
@@ -1461,7 +1466,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         icon_label = tk.Label(msg_frame, text="[確認]", font=font_tuple(14, "bold"), bg=MIMIC_COLORS["panel"], fg="#f57c00")
         icon_label.pack(side="left", padx=(0, 10))
         
-        msg_label = tk.Label(msg_frame, text=message, font=font_tuple(10), bg=MIMIC_COLORS["panel"], fg=MIMIC_COLORS["foreground"], justify="left", wraplength=300)
+        msg_label = tk.Label(msg_frame, text=message, font=font_tuple(9), bg=MIMIC_COLORS["panel"], fg=MIMIC_COLORS["foreground"], justify="left", wraplength=300)
         msg_label.pack(side="left", fill="both", expand=True)
         
         # 按鈕列
@@ -1476,11 +1481,11 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             result[0] = False
             dialog.destroy()
         
-        yes_btn = tk.Button(btn_frame, text="是", font=font_tuple(10), bg="#4caf50", fg="white",
+        yes_btn = tk.Button(btn_frame, text="是", font=font_tuple(9), bg="#4caf50", fg="white",
                            command=on_yes, relief="flat", padx=20, pady=5, cursor="hand2")
         yes_btn.pack(side="left", padx=5)
         
-        no_btn = tk.Button(btn_frame, text="否", font=font_tuple(10), bg="#757575", fg="white",
+        no_btn = tk.Button(btn_frame, text="否", font=font_tuple(9), bg="#757575", fg="white",
                           command=on_no, relief="flat", padx=20, pady=5, cursor="hand2")
         no_btn.pack(side="left", padx=5)
         
@@ -2727,12 +2732,12 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             ]
         }
         category_palette = {
-            "圖片辨識": MIMIC_COLORS["info"],
-            "滑鼠鍵盤": MIMIC_COLORS["primary"],
-            "流程控制": MIMIC_COLORS["warning"],
-            "迴圈控制": MIMIC_COLORS["success"],
-            "多條件與隨機": MIMIC_COLORS["info"],
-            "計時系統": MIMIC_COLORS["warning"],
+            "圖片辨識": "#5D7894",
+            "滑鼠鍵盤": "#5D7A66",
+            "流程控制": "#827145",
+            "迴圈控制": "#78658A",
+            "多條件與隨機": "#965F73",
+            "計時系統": "#70767C",
         }
         self._category_palette = category_palette
         
@@ -2745,19 +2750,19 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         self.current_category = "圖片辨識"  # 預設選中
         
         for idx, category_name in enumerate(self.button_categories.keys()):
-            # 根據是否為當前分類設定初始顏色
-            initial_bg = MIMIC_COLORS["primary"] if category_name == self.current_category else MIMIC_COLORS["input"]
-            
+            category_color = category_palette[category_name]
+
             btn = tk.Button(
                 category_btn_frame,
                 text=category_name,
-                bg=initial_bg,
+                bg=category_color,
+                activebackground=category_color,
                 fg="white",
                 font=font_tuple(9, "bold"),
                 padx=10,
                 pady=5,
-                relief="raised",
-                bd=2,
+                relief="sunken" if category_name == self.current_category else "raised",
+                bd=1,
                 cursor="hand2",
                 command=lambda cat=category_name: self._switch_category(cat)
             )
@@ -2832,10 +2837,10 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         
         # 更新分類按鈕的顏色
         for cat_name, btn in self.category_buttons.items():
-            if cat_name == category_name:
-                btn.config(bg=MIMIC_COLORS["primary"])
-            else:
-                btn.config(bg=MIMIC_COLORS["input"])
+            btn.config(
+                bg=self._category_palette[cat_name],
+                relief="sunken" if cat_name == category_name else "raised",
+            )
         
         # 顯示該分類的按鈕
         self._show_category_buttons(category_name)
@@ -2868,7 +2873,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
                     pady=6,
                     height=2,
                     relief="raised",
-                    bd=2,
+                    bd=1,
                     cursor="hand2",
                     command=command,
                     wraplength=100  # 文字換行
@@ -2885,7 +2890,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
                     pady=6,
                     height=2,
                     relief="raised",
-                    bd=2,
+                    bd=1,
                     cursor="hand2",
                     command=lambda t=template: self._insert_command_template(t),
                     wraplength=100  # 文字換行
@@ -2960,10 +2965,10 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         dialog.transient(self)
         dialog.grab_set()
         
-        tk.Label(dialog, text="選擇要引用的模組：", font=font_tuple(10)).pack(pady=10)
+        tk.Label(dialog, text="選擇要引用的模組：", font=font_tuple(9)).pack(pady=10)
         
         # 模組列表
-        listbox = tk.Listbox(dialog, font=font_tuple(10), height=10)
+        listbox = tk.Listbox(dialog, font=font_tuple(9), height=10)
         listbox.pack(fill="both", expand=True, padx=10, pady=5)
         
         for module in modules:
@@ -2998,9 +3003,9 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         btn_frame.pack(pady=10)
         
         tk.Button(btn_frame, text="插入", command=insert, bg="#4CAF50", fg="white", 
-                 font=font_tuple(10), padx=20, pady=5).pack(side="left", padx=5)
+                 font=font_tuple(9), padx=20, pady=5).pack(side="left", padx=5)
         tk.Button(btn_frame, text="取消", command=dialog.destroy, bg="#757575", fg="white",
-                 font=font_tuple(10), padx=20, pady=5).pack(side="left", padx=5)
+                 font=font_tuple(9), padx=20, pady=5).pack(side="left", padx=5)
         # 雙擊也可以插入
         listbox.bind("<Double-Button-1>", lambda e: insert())
     
@@ -3040,8 +3045,13 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
         )
         
-        canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
+        canvas_window = canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
         canvas.configure(yscrollcommand=scrollbar.set)
+
+        def _resize_reference_table(event):
+            canvas.itemconfigure(canvas_window, width=event.width)
+
+        canvas.bind("<Configure>", _resize_reference_table)
         
         canvas.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
@@ -3070,14 +3080,10 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             except tk.TclError:
                 pass  # Canvas 已銷毀，忽略
         
-        canvas.bind_all("<MouseWheel>", _on_mousewheel)
+        canvas.bind("<MouseWheel>", _on_mousewheel)
         
         # 視窗關閉時解綁事件
         def _on_close():
-            try:
-                canvas.unbind_all("<MouseWheel>")
-            except:
-                pass
             ref_window.destroy()
         
         ref_window.protocol("WM_DELETE_WINDOW", _on_close)
@@ -3090,13 +3096,13 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
     def _configure_reference_tags(self, text_widget):
         """配置指令說明的文字標籤樣式（與編輯器一致）"""
         # 表格標題樣式
-        text_widget.tag_config("header", foreground="#46DDC3", font=font_tuple(10, "bold"))
+        text_widget.tag_config("header", foreground="#46DDC3", font=font_tuple(9, "bold"))
         
         # 表格框線樣式
         text_widget.tag_config("table_border", foreground="#569cd6")
         
         # 指令按鈕名稱
-        text_widget.tag_config("button_name", foreground="#569cd6", font=font_tuple(10, "bold"))
+        text_widget.tag_config("button_name", foreground="#569cd6", font=font_tuple(9, "bold"))
         
         # 指令內容（與編輯器語法高亮一致）
         text_widget.tag_config("syntax_symbol", foreground="#d4d4d4")      # 淺灰色 - 符號
@@ -3162,75 +3168,59 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             ("結束", ">結束>60秒後, T=0s500", "結束一個背景任務（視具體功能而定）")
         ]
         
-        # 表頭
+        # 表頭與資料列共用同一組欄位，確保欄寬一致。
         headers = ["指令按鈕", "指令內容", "說明"]
+        column_widths = (180, 500, 350)
+        column_weights = (2, 6, 4)
+        for col, (width, weight) in enumerate(zip(column_widths, column_weights)):
+            parent_frame.grid_columnconfigure(
+                col,
+                minsize=width,
+                weight=weight,
+                uniform="command_reference",
+            )
+
         for col, header in enumerate(headers):
-            label = tk.Label(parent_frame, text=header, font=font_tuple(10), bg="#2d2d30", fg="#ffffff", padx=10, pady=8, relief="solid", borderwidth=1)
-            label.grid(row=0, column=col, sticky="ew")
-        
-        # 配置列寬度
-        parent_frame.grid_columnconfigure(0, minsize=180)
-        parent_frame.grid_columnconfigure(1, minsize=500)
-        parent_frame.grid_columnconfigure(2, minsize=350)
+            label = tk.Label(parent_frame, text=header, font=font_tuple(9), bg="#2d2d30", fg="#ffffff", padx=10, pady=8, relief="solid", borderwidth=1)
+            label.grid(row=0, column=col, sticky="nsew")
+
+        command_rows = []
+
+        def make_click_handler(selected_widgets):
+            def on_click(event=None):
+                for row_widgets in command_rows:
+                    for widget in row_widgets:
+                        widget.config(bg="#1e1e1e")
+
+                for widget in selected_widgets:
+                    widget.config(bg="#264f78")
+
+            return on_click
         
         # 插入指令資料
         for row, (button_name, command, description) in enumerate(commands, start=1):
-            # 創建整行的框架
-            row_frame = tk.Frame(parent_frame, bg="#1e1e1e", relief="solid", borderwidth=2, highlightthickness=0)
-            row_frame.grid(row=row, column=0, columnspan=3, sticky="ew")
-            row_frame.config(highlightbackground="#1e1e1e", highlightcolor="#1e1e1e")
-            
-            row_frame.grid_columnconfigure(0, minsize=180)
-            row_frame.grid_columnconfigure(1, minsize=500)
-            row_frame.grid_columnconfigure(2, minsize=350)
-            
             # 按鈕名稱
-            btn_label = tk.Label(row_frame, text=button_name, font=font_tuple(9), bg="#1e1e1e", fg="#569cd6", padx=10, pady=5, anchor="w", relief="solid", borderwidth=1)
-            btn_label.grid(row=0, column=0, sticky="ew")
+            btn_label = tk.Label(parent_frame, text=button_name, font=font_tuple(9), bg="#1e1e1e", fg="#569cd6", padx=10, pady=5, anchor="w", relief="solid", borderwidth=1)
+            btn_label.grid(row=row, column=0, sticky="nsew")
             
             # 指令內容
-            cmd_frame = tk.Frame(row_frame, bg="#1e1e1e", relief="solid", borderwidth=1)
-            cmd_frame.grid(row=0, column=1, sticky="ew")
-            
-            cmd_text = tk.Text(cmd_frame, font=font_tuple(9, monospace=True), bg="#1e1e1e", fg="#d4d4d4", height=1, wrap="none", padx=10, pady=5, relief="flat", borderwidth=0)
-            cmd_text.pack(fill="both", expand=True)
+            cmd_text = tk.Text(parent_frame, font=font_tuple(9, monospace=True), bg="#1e1e1e", fg="#d4d4d4", width=1, height=1, wrap="none", padx=10, pady=5, relief="solid", borderwidth=1, highlightthickness=0)
+            cmd_text.grid(row=row, column=1, sticky="nsew")
             
             self._configure_reference_tags(cmd_text)
             self._insert_command_with_syntax_highlight(cmd_text, command)
             cmd_text.config(state="disabled")
             
             # 說明
-            desc_label = tk.Label(row_frame, text=description, font=font_tuple(9), bg="#1e1e1e", fg="#b8c5d6", padx=10, pady=5, anchor="w", relief="solid", borderwidth=1)
-            desc_label.grid(row=0, column=2, sticky="ew")
-            
-            def make_click_handler(frame, labels):
-                def on_click(event=None):
-                    for child in parent_frame.winfo_children():
-                        if isinstance(child, tk.Frame) and child != parent_frame:
-                            child.config(borderwidth=2, bg="#1e1e1e", highlightbackground="#1e1e1e", highlightcolor="#1e1e1e")
-                            for widget in child.winfo_children():
-                                if isinstance(widget, (tk.Label, tk.Frame)):
-                                    widget.config(bg="#1e1e1e")
-                                    if isinstance(widget, tk.Frame):
-                                        for sub in widget.winfo_children():
-                                            if isinstance(sub, tk.Text): sub.config(bg="#1e1e1e")
-                    
-                    frame.config(borderwidth=2, bg="#264f78", highlightbackground="#569cd6", highlightcolor="#569cd6")
-                    for widget in labels:
-                        widget.config(bg="#264f78")
-                        if isinstance(widget, tk.Frame):
-                            for sub in widget.winfo_children():
-                                if isinstance(sub, tk.Text): sub.config(bg="#264f78")
-                return on_click
-            
-            widgets = [btn_label, cmd_frame, desc_label]
-            click_handler = make_click_handler(row_frame, widgets)
-            
-            row_frame.bind("<Button-1>", click_handler)
-            btn_label.bind("<Button-1>", click_handler)
-            cmd_frame.bind("<Button-1>", click_handler)
-            cmd_text.bind("<Button-1>", click_handler)
-            desc_label.bind("<Button-1>", click_handler)
+            desc_label = tk.Label(parent_frame, text=description, font=font_tuple(9), bg="#1e1e1e", fg="#b8c5d6", padx=10, pady=5, anchor="w", wraplength=420, relief="solid", borderwidth=1)
+            desc_label.grid(row=row, column=2, sticky="nsew")
+
+            widgets = [btn_label, cmd_text, desc_label]
+            command_rows.append(widgets)
+            click_handler = make_click_handler(widgets)
+
+            for widget in widgets:
+                widget.bind("<Button-1>", click_handler)
 
     def _insert_command_with_syntax_highlight(self, text_widget, command):
         """插入單一指令並套用語法高亮"""
@@ -3345,7 +3335,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
                 dialog.destroy()
         
         btn = tk.Button(dialog, text="確定", command=on_confirm, 
-                       font=font_tuple(10), bg="#4CAF50", fg="white",
+                       font=font_tuple(9), bg="#4CAF50", fg="white",
                        padx=30, pady=5)
         btn.pack(pady=5)
         
@@ -3388,6 +3378,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
                 "speed": "100",
                 "repeat": "1",
                 "repeat_time": "00:00:00",
+                "stop_condition": "repeat",
                 "repeat_interval": "00:00:00",
                 "random_interval": False,
                 "script_hotkey": "",
@@ -3489,6 +3480,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
                     "speed": "100",
                     "repeat": "1",
                     "repeat_time": "00:00:00",
+                    "stop_condition": "repeat",
                     "repeat_interval": "00:00:00",
                     "random_interval": False,
                     "script_hotkey": "",
@@ -3501,6 +3493,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
                     "speed": "100",
                     "repeat": "1",
                     "repeat_time": "00:00:00",
+                    "stop_condition": "repeat",
                     "repeat_interval": "00:00:00",
                     "random_interval": False,
                     "script_hotkey": "",
@@ -4028,9 +4021,17 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
                     raise ValueError("儲存檔案二次驗證失敗")
             
             # 驗證成功後才替換原檔案
-            if os.path.exists(self.script_path):
-                os.remove(self.script_path)
-            os.rename(temp_path, self.script_path)
+            os.replace(temp_path, self.script_path)
+
+            reference_issues = self.image_reference_index.diagnose(
+                event.get("image") for event in json_data.get("events", [])
+            )
+            if reference_issues and self.parent and hasattr(self.parent, "log"):
+                for issue_type, reference, matches in reference_issues:
+                    if issue_type == "missing":
+                        self.parent.log(f"[圖片索引] 找不到圖片參照：{reference}")
+                    else:
+                        self.parent.log(f"[圖片索引] 同名圖片參照：{reference} -> {', '.join(matches)}")
             
             event_count = len(json_data.get("events", []))
             self._update_status(
@@ -4719,6 +4720,8 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
                 self.parent.repeat_var.set(settings.get("repeat", "1"))
             if hasattr(self.parent, 'repeat_time_var'):
                 self.parent.repeat_time_var.set(settings.get("repeat_time", "00:00:00"))
+            if hasattr(self.parent, "_load_stop_condition"):
+                self.parent._load_stop_condition(settings)
             if hasattr(self.parent, 'repeat_interval_var'):
                 self.parent.repeat_interval_var.set(settings.get("repeat_interval", "00:00:00"))
             
@@ -4852,7 +4855,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         close_btn = tk.Button(
             help_win,
             text="知道了",
-            font=font_tuple(10, "bold"),
+            font=font_tuple(9, "bold"),
             bg=MIMIC_COLORS["success"],
             fg="white",
             padx=30,
@@ -5105,10 +5108,10 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         input_frame = tk.Frame(name_frame, bg=MIMIC_COLORS["panel"])
         input_frame.pack(anchor="w")
         
-        name_prefix_label = tk.Label(input_frame, text="pic", font=font_tuple(10, "bold"), bg=MIMIC_COLORS["panel"], fg=MIMIC_COLORS["foreground"])
+        name_prefix_label = tk.Label(input_frame, text="pic", font=font_tuple(9, "bold"), bg=MIMIC_COLORS["panel"], fg=MIMIC_COLORS["foreground"])
         name_prefix_label.pack(side="left")
 
-        name_entry = tk.Entry(input_frame, width=20, font=font_tuple(10))
+        name_entry = tk.Entry(input_frame, width=20, font=font_tuple(9))
         name_entry.pack(side="left", padx=1)
         if existing_image_name:
             if existing_image_name.lower().startswith("pic"):
@@ -5202,14 +5205,14 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             text="次數",
             bg=MIMIC_COLORS["input"],
             fg=MIMIC_COLORS["foreground"],
-            font=font_tuple(10),
+            font=font_tuple(9),
         ).pack(side="left", padx=(0, 1))
         sound_repeat_var = tk.StringVar(value=str(sound_repeat))
         sound_repeat_entry = tk.Entry(
             sound_controls_frame,
             textvariable=sound_repeat_var,
             width=4,
-            font=font_tuple(10),
+            font=font_tuple(9),
             bg=MIMIC_COLORS["input"],
             fg=MIMIC_COLORS["foreground"],
             insertbackground=MIMIC_COLORS["foreground"],
@@ -5341,7 +5344,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             command=on_confirm,
             bg="#4caf50",
             fg="white",
-            font=font_tuple(10, "bold"),
+            font=font_tuple(9, "bold"),
             relief="flat",
             padx=30,
             pady=8,
@@ -5354,7 +5357,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             command=on_cancel,
             bg="#757575",
             fg="white",
-            font=font_tuple(10),
+            font=font_tuple(9),
             relief="flat",
             padx=30,
             pady=8,
@@ -6069,7 +6072,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             progress_label = tk.Label(
                 result_frame,
                 text="正在辨識中，請稍候...",
-                font=font_tuple(10),
+                font=font_tuple(9),
                 bg=MIMIC_COLORS["panel"],
                 fg=MIMIC_COLORS["muted"]
             )
@@ -6374,7 +6377,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
 
         self.workflow_canvas.create_text(
             x + 10, y + h // 2, text=display_name,
-            fill=PCB_COLORS["text"], font=("Segoe UI", 9),
+            fill=PCB_COLORS["text"], font=font_tuple(9),
             anchor="w", tags=(tag, "pcb_node", "pcb_text")
         )
 
@@ -6382,7 +6385,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         if time_text:
             self.workflow_canvas.create_text(
                 x + w - 10, y + h // 2, text=time_text,
-                fill="#8b949e", font=("Segoe UI", 8),
+                fill="#8b949e", font=font_tuple(8),
                 anchor="e", tags=(tag, "pcb_node", "pcb_time")
             )
         
@@ -6520,7 +6523,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
                 )
                 self.workflow_canvas.create_text(
                     lx, ly, text=labels.get(path_type, ""),
-                    fill=color, font=("Microsoft JhengHei", f_size, "bold"),
+                    fill=color, font=font_tuple(f_size, "bold"),
                     tags=("pcb_connection", "pcb_label")
                 )
             
@@ -6538,7 +6541,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
                 )
                 self.workflow_canvas.create_text(
                     lx, ly, text=trajectory_label,
-                    fill="#f0883e", font=("Microsoft JhengHei", f_size, "bold"),
+                    fill="#f0883e", font=font_tuple(f_size, "bold"),
                     tags=("pcb_connection", "pcb_label")
                 )
     
@@ -6565,7 +6568,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             )
             self.workflow_canvas.create_text(
                 min_x + 4, min_y - 8, text=group.get("name", ""),
-                fill=group["color"], font=("Microsoft JhengHei", 8),
+                fill=group["color"], font=font_tuple(8),
                 anchor="w", tags=("pcb_group_label",)
             )
     
@@ -6702,7 +6705,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             x, y,
             text=label_text,
             fill=text_color,
-            font=("LINE Seed TW", font_size, "bold") if LINE_SEED_FONT_LOADED else ("Arial", font_size, "bold"),
+            font=font_tuple(font_size, "bold"),
             tags="node_text",
             width=radius * 1.8  #  限制文字寬度，讓長文字自動換行
         )
@@ -7107,7 +7110,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             text=code_text,
             bg="#2d2d30",
             fg="#d4d4d4",
-            font=("LINE Seed TW", 10) if LINE_SEED_FONT_LOADED else ("Consolas", 10),
+            font=font_tuple(9) if LINE_SEED_FONT_LOADED else font_tuple(9, monospace=True),
             justify=tk.LEFT,
             padx=10,
             pady=8
@@ -7407,9 +7410,9 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         
         # 1. 最左邊拖曳手把 Grip (彩色的功能提示手把)
         if is_add_row:
-            grip_label = tk.Label(row_frame, text=" ", bg=row_bg, fg=row_fg, font=font_tuple(10, "bold"), width=2)
+            grip_label = tk.Label(row_frame, text=" ", bg=row_bg, fg=row_fg, font=font_tuple(9, "bold"), width=2)
         else:
-            grip_label = tk.Label(row_frame, text="☰", bg=row_bg, fg=row_fg, font=font_tuple(10, "bold"), cursor="fleur", width=2)
+            grip_label = tk.Label(row_frame, text="☰", bg=row_bg, fg=row_fg, font=font_tuple(9, "bold"), cursor="fleur", width=2)
         grip_label.pack(side="left", padx=2)
         
         # 2. 類別下拉
@@ -7481,14 +7484,14 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         }
         
         if is_add_row:
-            add_btn = tk.Label(right_btn_frame, text="＋", bg=row_bg, fg="#16a34a", font=font_tuple(10, "bold"), cursor="hand2", width=3)
+            add_btn = tk.Label(right_btn_frame, text="＋", bg=row_bg, fg="#16a34a", font=font_tuple(9, "bold"), cursor="hand2", width=3)
             add_btn.pack(side="right", padx=5)
             add_btn.bind("<Enter>", lambda e, w=add_btn: w.configure(fg="#22c55e"))
             add_btn.bind("<Leave>", lambda e, w=add_btn: w.configure(fg="#16a34a"))
             add_btn.bind("<Button-1>", lambda e: self._add_action_at_end())
             row_data["widgets_to_bg"].append(add_btn)
         else:
-            del_btn = tk.Label(right_btn_frame, text="✕", bg=row_bg, fg="#b91c1c", font=font_tuple(10, "bold"), cursor="hand2", width=3)
+            del_btn = tk.Label(right_btn_frame, text="✕", bg=row_bg, fg="#b91c1c", font=font_tuple(9, "bold"), cursor="hand2", width=3)
             del_btn.pack(side="right", padx=2)
             del_btn.bind("<Enter>", lambda e, w=del_btn: w.configure(fg="#ef4444"))
             del_btn.bind("<Leave>", lambda e, w=del_btn: w.configure(fg="#b91c1c"))
@@ -8474,6 +8477,18 @@ class ImageGalleryViewer(tk.Toplevel):
         import concurrent.futures
         self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=2)
         self.load_id = 0
+        self._thumbnail_updates = queue.Queue()
+        self._thumbnail_poll_id = None
+        self._thumbnail_pending_paths = set()
+        self._gallery_files = []
+        self._gallery_cards = {}
+        self._gallery_cards_by_path = {}
+        self._gallery_columns = 1
+        self._gallery_cell_width = 150
+        self._gallery_canvas_width = 0
+        self._gallery_row_height = 174
+        self._gallery_render_after_id = None
+        self._empty_gallery_label = None
         
         # 主框架
         main_frame = tk.Frame(self, bg="#1e1e1e")
@@ -8491,7 +8506,8 @@ class ImageGalleryViewer(tk.Toplevel):
         # 搜尋圖片
         tk.Label(left_panel, text="搜尋圖片:", bg="#252526", fg="#ffffff", font=font_tuple(10)).pack(anchor="w", padx=1, pady=(0, 1))
         self.search_var = tk.StringVar()
-        self.search_var.trace("w", lambda name, index, mode: self._load_images())
+        self._pending_image_reload = None
+        self.search_var.trace_add("write", self._schedule_image_reload)
         search_entry = tk.Entry(left_panel, textvariable=self.search_var, bg="#3c3c3c", fg="#ffffff", insertbackground="white")
         search_entry.pack(fill="x", padx=1, pady=(0, 1))
         
@@ -8565,11 +8581,11 @@ class ImageGalleryViewer(tk.Toplevel):
             gallery_style.configure(
                 style_name,
                 font=font_tuple(9),
-                padding=(2, 1),
+                padding=(10, 5),
                 foreground=MIMIC_COLORS["foreground"],
                 background=color,
                 bordercolor=color,
-                borderwidth=0,
+                borderwidth=1,
                 relief="flat",
             )
             gallery_style.map(
@@ -8578,17 +8594,17 @@ class ImageGalleryViewer(tk.Toplevel):
                 background=[("pressed", color), ("active", color)],
             )
 
-        self.confirm_move_btn = tb.Button(sort_frame, text="確認", width=8, style="GalleryConfirm.TButton", state="disabled", command=self._confirm_batch_move)
+        self.confirm_move_btn = tb.Button(sort_frame, text="確認", style="GalleryConfirm.TButton", state="disabled", command=self._confirm_batch_move)
         self.confirm_move_btn.pack(side="right", padx=0)
 
-        self.batch_move_btn = tb.Button(sort_frame, text="移動", width=8, style="GalleryMove.TButton", command=self._toggle_batch_mode)
+        self.batch_move_btn = tb.Button(sort_frame, text="移動", style="GalleryMove.TButton", command=self._toggle_batch_mode)
         self.batch_move_btn.pack(side="right", padx=(0, 1))
 
-        self.batch_delete_btn = tb.Button(sort_frame, text="刪除", width=8, style="GalleryDelete.TButton", command=self._toggle_batch_delete_mode)
+        self.batch_delete_btn = tb.Button(sort_frame, text="刪除", style="GalleryDelete.TButton", command=self._toggle_batch_delete_mode)
         self.batch_delete_btn.pack(side="right", padx=(0, 1))
         
         self.status_var = tk.StringVar(value="等待指示 | 左鍵點擊複製指令")
-        status_label = tk.Label(right_panel, textvariable=self.status_var, bg="#1e1e1e", fg="#4CAF50", font=font_tuple(10))
+        status_label = tk.Label(right_panel, textvariable=self.status_var, bg="#1e1e1e", fg="#4CAF50", font=font_tuple(9))
         status_label.pack(side="bottom", fill="x", pady=(1, 0))
         
         self.canvas = tk.Canvas(right_panel, bg="#1e1e1e", highlightthickness=0)
@@ -8596,24 +8612,84 @@ class ImageGalleryViewer(tk.Toplevel):
         
         self.grid_frame = tk.Frame(self.canvas, bg="#1e1e1e")
         self.canvas_window = self.canvas.create_window((0, 0), window=self.grid_frame, anchor="nw")
-        
+        self.canvas.configure(yscrollcommand=self._on_gallery_yview)
         self.canvas.bind("<Configure>", self._on_canvas_configure)
+        self.canvas.bind("<MouseWheel>", self._on_mousewheel)
         
         self.status_var.set("正在載入圖庫...")
+        _apply_mimic_control_style(self)
         self._start_initial_load()
 
     def _start_initial_load(self):
+        self._thumbnail_poll_id = self.after(50, self._drain_thumbnail_updates)
         self._initial_scan_future = self.executor.submit(self._scan_gallery)
         self.after(20, self._finish_initial_load)
 
+    def _drain_thumbnail_updates(self):
+        self._thumbnail_poll_id = None
+        if not self.winfo_exists():
+            return
+
+        while True:
+            try:
+                load_id, rel_path, image, error = self._thumbnail_updates.get_nowait()
+            except queue.Empty:
+                break
+
+            if load_id != self.load_id:
+                continue
+            self._thumbnail_pending_paths.discard(rel_path)
+            card = self._gallery_cards_by_path.get(rel_path)
+            if card is None:
+                continue
+            _, img_lbl = card
+            try:
+                if not img_lbl.winfo_exists():
+                    continue
+                if error is not None:
+                    img_lbl.configure(text="Error", fg="red")
+                    continue
+                photo = ImageTk.PhotoImage(image)
+                img_lbl.configure(image=photo, text="", width=0, height=0)
+                img_lbl.image = photo
+            except tk.TclError:
+                continue
+            except Exception as exc:
+                self.status_var.set(f"\u7e2e\u5716\u986f\u793a\u5931\u6557\uff1a{exc}")
+
+        if self.winfo_exists():
+            self._thumbnail_poll_id = self.after(50, self._drain_thumbnail_updates)
+
+    def _schedule_image_reload(self, *trace_info):
+        if not trace_info or trace_info[-1] != "write":
+            return
+        self._cancel_pending_image_reload()
+        self._pending_image_reload = self.after(180, self._run_scheduled_image_reload)
+
+    def _run_scheduled_image_reload(self):
+        self._pending_image_reload = None
+        if self.winfo_exists():
+            self._load_images()
+
+    def _cancel_pending_image_reload(self):
+        pending_id = self._pending_image_reload
+        self._pending_image_reload = None
+        if pending_id:
+            try:
+                self.after_cancel(pending_id)
+            except tk.TclError:
+                pass
+
     def _scan_gallery(self):
         self.db.sync_directory(self.images_root)
-        folders = set(self.db.get_folders())
+        folders = {folder for folder in self.db.get_folders() if folder}
         for root, dirs, _ in os.walk(self.images_root):
             dirs[:] = [directory for directory in dirs if not directory.startswith(".")]
             for directory in dirs:
                 path = os.path.join(root, directory)
-                folders.add(os.path.relpath(path, self.images_root).replace("\\", "/"))
+                folder = os.path.relpath(path, self.images_root).replace("\\", "/")
+                if folder:
+                    folders.add(folder)
         return sorted(folders, key=str.casefold)
 
     def _finish_initial_load(self):
@@ -8657,6 +8733,17 @@ class ImageGalleryViewer(tk.Toplevel):
         
     def _on_gallery_closing(self):
         try:
+            self._cancel_pending_image_reload()
+            self.load_id += 1
+            if self._gallery_render_after_id:
+                self.after_cancel(self._gallery_render_after_id)
+                self._gallery_render_after_id = None
+            if self._thumbnail_poll_id:
+                try:
+                    self.after_cancel(self._thumbnail_poll_id)
+                except tk.TclError:
+                    pass
+                self._thumbnail_poll_id = None
             if hasattr(self, 'executor'):
                 self.executor.shutdown(wait=False)
             if hasattr(self.editor.parent, "save_window_position"):
@@ -8668,9 +8755,186 @@ class ImageGalleryViewer(tk.Toplevel):
     def _on_mousewheel(self, event):
         if self.winfo_exists():
             self.canvas.yview_scroll(int(-1*(event.delta/120)), "units")
+            self._schedule_gallery_render()
             
     def _on_canvas_configure(self, event):
-        self.canvas.itemconfig(self.canvas_window, width=event.width)
+        self._update_gallery_geometry(event.width)
+        self._schedule_gallery_render()
+
+    def _on_gallery_yview(self, first, last):
+        self._schedule_gallery_render()
+
+    def _schedule_gallery_render(self):
+        if self._gallery_render_after_id is None and self.winfo_exists():
+            self._gallery_render_after_id = self.after_idle(self._render_visible_gallery_items)
+
+    def _clear_gallery_cards(self):
+        for frame, _ in self._gallery_cards.values():
+            try:
+                frame.destroy()
+            except tk.TclError:
+                pass
+        self._gallery_cards.clear()
+        self._gallery_cards_by_path.clear()
+        if self._empty_gallery_label is not None:
+            try:
+                self._empty_gallery_label.destroy()
+            except tk.TclError:
+                pass
+            self._empty_gallery_label = None
+
+    def _update_gallery_geometry(self, canvas_width=None):
+        canvas_width = max(1, int(canvas_width or self.canvas.winfo_width()))
+        columns = max(1, min(6, canvas_width // 150))
+        cell_width = canvas_width / columns
+
+        if (
+            columns != self._gallery_columns
+            or abs(canvas_width - self._gallery_canvas_width) > 1
+        ):
+            self._clear_gallery_cards()
+
+        self._gallery_columns = columns
+        self._gallery_cell_width = cell_width
+        self._gallery_canvas_width = canvas_width
+        row_count = (len(self._gallery_files) + columns - 1) // columns
+        canvas_height = max(self.canvas.winfo_height(), row_count * self._gallery_row_height, 1)
+        self.canvas.itemconfigure(
+            self.canvas_window,
+            width=canvas_width,
+            height=canvas_height,
+        )
+        self.grid_frame.configure(width=canvas_width, height=canvas_height)
+        self.canvas.configure(scrollregion=(0, 0, canvas_width, canvas_height))
+
+    def _render_visible_gallery_items(self):
+        self._gallery_render_after_id = None
+        if not self.winfo_exists() or not self._gallery_files:
+            return
+
+        row_count = (len(self._gallery_files) + self._gallery_columns - 1) // self._gallery_columns
+        top = max(0, int(self.canvas.canvasy(0)))
+        bottom = top + max(1, self.canvas.winfo_height())
+        first_row = max(0, top // self._gallery_row_height - 1)
+        end_row = min(
+            row_count,
+            (bottom + self._gallery_row_height - 1) // self._gallery_row_height + 1,
+        )
+        first_index = first_row * self._gallery_columns
+        end_index = min(len(self._gallery_files), end_row * self._gallery_columns)
+        wanted = set(range(first_index, end_index))
+
+        for index in tuple(self._gallery_cards):
+            if index not in wanted:
+                frame, _ = self._gallery_cards.pop(index)
+                rel_path = self._gallery_files[index]["rel_path"]
+                self._gallery_cards_by_path.pop(rel_path, None)
+                frame.destroy()
+
+        thumbnail_jobs = []
+        cache_dir = os.path.join(self.images_root, ".thumbnails")
+        for index in sorted(wanted):
+            if index in self._gallery_cards:
+                continue
+
+            item = self._gallery_files[index]
+            rel_path = item["rel_path"]
+            img_path = os.path.join(self.images_root, rel_path)
+            row, column = divmod(index, self._gallery_columns)
+            card_width = max(1, int(self._gallery_cell_width) - 2)
+            frame = tk.Frame(
+                self.grid_frame,
+                bg="#2d2d2d",
+                padx=5,
+                pady=5,
+                bd=1,
+                relief="solid",
+            )
+            frame.img_path = img_path
+            frame.place(
+                x=int(column * self._gallery_cell_width) + 1,
+                y=row * self._gallery_row_height + 1,
+                width=card_width,
+                height=self._gallery_row_height - 2,
+            )
+            frame.pack_propagate(False)
+
+            preview_box = tk.Frame(frame, bg="#1e1e1e", width=120, height=120)
+            preview_box.pack_propagate(False)
+            preview_box.pack()
+            img_lbl = tk.Label(
+                preview_box,
+                text="載入中...",
+                bg="#1e1e1e",
+                fg="#888888",
+                cursor="hand2",
+            )
+            img_lbl.pack(fill="both", expand=True)
+
+            display_name = os.path.splitext(os.path.basename(rel_path))[0]
+            if display_name.lower().startswith("pic"):
+                display_name = display_name[3:]
+
+            name_lbl = tk.Label(
+                frame,
+                text=display_name,
+                bg="#2d2d2d",
+                fg="#ffffff",
+                font=font_tuple(9),
+                cursor="hand2",
+                wraplength=max(80, card_width - 12),
+                height=2,
+            )
+            name_lbl.pack(fill="x", pady=5)
+
+            def on_click(event, fname=rel_path, fpath=img_path):
+                if getattr(self, "is_batch_mode", False):
+                    if not hasattr(self, "selected_batch_images"):
+                        self.selected_batch_images = set()
+                    if fpath in self.selected_batch_images:
+                        self.selected_batch_images.remove(fpath)
+                    else:
+                        self.selected_batch_images.add(fpath)
+                    self._update_batch_ui()
+                    return
+
+                image_name = normalize_image_reference(fname)
+                cmd = f">辨識>{image_name}, T=0s000\n>左鍵點擊>{image_name}, T=0s000"
+                self.clipboard_clear()
+                self.clipboard_append(cmd)
+                self.status_var.set(f"已複製: >辨識>{image_name}... (共2行)")
+                self.selected_img_name_var.set(fname)
+                self.selected_image_path = fpath
+                if self.auto_close_var.get():
+                    self._on_gallery_closing()
+                else:
+                    self.after(3000, lambda: self.status_var.set("等待指示 | 左鍵點擊複製指令"))
+
+            def on_right_click(event, fpath=img_path):
+                self.selected_image_path = fpath
+                self.selected_img_name_var.set(os.path.basename(fpath))
+                self.editor._edit_existing_image_sound(fpath)
+                return "break"
+
+            for widget in (img_lbl, name_lbl, frame):
+                widget.bind("<Button-1>", on_click)
+                widget.bind("<Button-3>", on_right_click)
+
+            if (
+                getattr(self, "is_batch_mode", False)
+                and img_path in getattr(self, "selected_batch_images", set())
+            ):
+                frame.configure(bg="#007acc", bd=1)
+
+            self._gallery_cards[index] = (frame, img_lbl)
+            self._gallery_cards_by_path[rel_path] = (frame, img_lbl)
+            self._bind_mousewheel_recursive(frame)
+            if rel_path not in self._thumbnail_pending_paths:
+                self._thumbnail_pending_paths.add(rel_path)
+                thumbnail_jobs.append((rel_path, img_path))
+
+        if thumbnail_jobs:
+            self._submit_thumbnail_jobs(thumbnail_jobs, self.load_id, cache_dir)
         
     def _create_folder(self):
         import tkinter.simpledialog as sd
@@ -8784,13 +9048,12 @@ class ImageGalleryViewer(tk.Toplevel):
     def _update_batch_ui(self):
         is_batch = getattr(self, "is_batch_mode", False)
         batch_set = getattr(self, "selected_batch_images", set())
-        import tkinter as tk
-        for frame in self.grid_frame.winfo_children():
-            if not isinstance(frame, tk.Frame): continue
+        for frame, _ in self._gallery_cards.values():
             fpath = getattr(frame, "img_path", None)
-            if not fpath: continue
+            if not fpath:
+                continue
             if is_batch and fpath in batch_set:
-                frame.configure(bg="#007acc", bd=3)
+                frame.configure(bg="#007acc", bd=1)
             else:
                 frame.configure(bg="#2d2d2d", bd=1)
 
@@ -8920,6 +9183,8 @@ class ImageGalleryViewer(tk.Toplevel):
                     folders.add(relative_path)
 
                 folders = {folder for folder in folders if folder}
+        else:
+            folders = {folder for folder in folders if folder}
         selected_folder = self.current_folder if selected_folder is None else selected_folder
         selected_index = 0 if not selected_folder else None
         for index, folder in enumerate(sorted(folders, key=str.casefold), start=1):
@@ -8930,130 +9195,34 @@ class ImageGalleryViewer(tk.Toplevel):
             self.folder_listbox.selection_set(selected_index)
                     
     def _load_images(self):
+        self._cancel_pending_image_reload()
         self.load_id += 1
-        current_load_id = self.load_id
-
-        for widget in self.grid_frame.winfo_children():
-            widget.destroy()
+        self._thumbnail_pending_paths.clear()
+        self._clear_gallery_cards()
             
         folder = self.current_folder if self.current_folder is not None else None
         keyword = self.search_var.get().lower()
         
-        db_files = self.db.search_images(folder, keyword)
-        
-        def sort_key(item):
-            full_p = os.path.join(self.images_root, item['rel_path'])
-            if getattr(self, "sort_by", "time") == "time":
-                try:
-                    return os.path.getmtime(full_p)
-                except:
-                    return 0
-            else:
-                return item['name'].lower()
-                
-        is_asc = getattr(self, "sort_asc", False)
-        db_files.sort(key=sort_key, reverse=not is_asc)
-        
-        files = [item['rel_path'] for item in db_files]
-        
-        if not files:
-            tk.Label(self.grid_frame, text="圖庫無圖片", bg="#1e1e1e", fg="#ffffff", font=font_tuple(12)).pack(pady=20)
+        self._gallery_files = self.db.search_images(
+            folder,
+            keyword,
+            getattr(self, "sort_by", "time"),
+            getattr(self, "sort_asc", False),
+        )
+        self._update_gallery_geometry()
+        self.canvas.yview_moveto(0)
+        if not self._gallery_files:
+            self._empty_gallery_label = tk.Label(
+                self.grid_frame,
+                text="\u5716\u5eab\u7121\u5716\u7247",
+                bg="#1e1e1e",
+                fg="#ffffff",
+                font=font_tuple(12),
+            )
+            self._empty_gallery_label.place(relx=0.5, rely=0.5, anchor="center")
             return
-            
-        canvas_width = self.canvas.winfo_width()
-        max_cols = max(1, min(6, canvas_width // 150)) if canvas_width > 1 else 4
-        self.thumbnails = []
-        
-        cache_dir = os.path.join(self.images_root, ".thumbnails")
-        os.makedirs(cache_dir, exist_ok=True)
-        thumbnail_jobs = []
-        
-        def render_batch(start_index=0):
-            if not self.winfo_exists() or self.load_id != current_load_id:
-                return
-            end_index = min(start_index + 32, len(files))
-            for index in range(start_index, end_index):
-                f = files[index]
-                row, col = divmod(index, max_cols)
-                try:
-                    img_path = os.path.join(self.images_root, f)
-                    frame = tk.Frame(self.grid_frame, bg="#2d2d2d", padx=5, pady=5, bd=1, relief="solid")
-                    frame.img_path = img_path
-                    frame.grid(row=row, column=col, padx=(0, 1), pady=(0, 1), sticky="nsew")
-
-                    preview_box = tk.Frame(frame, bg="#1e1e1e", width=120, height=120)
-                    preview_box.pack_propagate(False)
-                    preview_box.pack()
-                    img_lbl = tk.Label(preview_box, text="載入中...", bg="#1e1e1e", fg="#888888", cursor="hand2")
-                    img_lbl.pack(fill="both", expand=True)
-
-                    display_name = os.path.splitext(os.path.basename(f))[0]
-                    if display_name.lower().startswith("pic"):
-                        display_name = display_name[3:]
-
-                    name_lbl = tk.Label(
-                        frame,
-                        text=display_name,
-                        bg="#2d2d2d",
-                        fg="#ffffff",
-                        font=font_tuple(9),
-                        cursor="hand2",
-                        wraplength=120,
-                    )
-                    name_lbl.pack(fill="x", pady=5)
-
-                    def on_click(event, fname=f, fpath=img_path):
-                        if getattr(self, "is_batch_mode", False):
-                            if not hasattr(self, "selected_batch_images"):
-                                self.selected_batch_images = set()
-                            if fpath in self.selected_batch_images:
-                                self.selected_batch_images.remove(fpath)
-                            else:
-                                self.selected_batch_images.add(fpath)
-                            self._update_batch_ui()
-                            return
-
-                        image_name = os.path.splitext(fname)[0].replace("\\", "/")
-                        cmd = f">辨識>{image_name}, T=0s000\n>左鍵點擊>{image_name}, T=0s000"
-                        self.clipboard_clear()
-                        self.clipboard_append(cmd)
-                        self.status_var.set(f"已複製: >辨識>{image_name}... (共2行)")
-                        self.selected_img_name_var.set(fname)
-                        self.selected_image_path = fpath
-                        if self.auto_close_var.get():
-                            self._on_gallery_closing()
-                        else:
-                            self.after(3000, lambda: self.status_var.set("等待指示 | 左鍵點擊複製指令"))
-
-                    def on_right_click(event, fpath=img_path):
-                        self.selected_image_path = fpath
-                        self.selected_img_name_var.set(os.path.basename(fpath))
-                        self.editor._edit_existing_image_sound(fpath)
-                        return "break"
-
-                    for widget in (img_lbl, name_lbl, frame):
-                        widget.bind("<Button-1>", on_click)
-                        widget.bind("<Button-3>", on_right_click)
-                    thumbnail_jobs.append((f, img_path, img_lbl))
-                except Exception:
-                    continue
-
-            if end_index < len(files):
-                self.after(1, lambda next_index=end_index: render_batch(next_index))
-                return
-
-            for column in range(max_cols):
-                self.grid_frame.grid_columnconfigure(column, weight=1, uniform="gallery")
-            self._bind_mousewheel_recursive(self.canvas)
-            self.canvas.configure(scrollregion=self.canvas.bbox("all"))
-            if thumbnail_jobs:
-                self.after_idle(
-                    lambda jobs=thumbnail_jobs, load_id=current_load_id, path=cache_dir:
-                        self._submit_thumbnail_jobs(jobs, load_id, path)
-                    if self.winfo_exists() and self.load_id == current_load_id else None,
-                )
-
-        self.after_idle(render_batch)
+        self._schedule_gallery_render()
+        return
 
     def _submit_thumbnail_jobs(self, jobs, load_id, cache_dir):
         worker_count = min(2, len(jobs))
@@ -9067,18 +9236,17 @@ class ImageGalleryViewer(tk.Toplevel):
             )
 
     def _load_thumbnail_queue(self, jobs, load_id, cache_dir):
-        for rel_path, img_path, img_lbl in jobs:
+        for rel_path, img_path in jobs:
             if self.load_id != load_id:
                 return
-            self._load_single_thumbnail(rel_path, img_path, img_lbl, load_id, cache_dir)
+            self._load_single_thumbnail(rel_path, img_path, load_id, cache_dir)
 
-    def _load_single_thumbnail(self, rel_path, img_path, img_lbl, load_id, cache_dir):
+    def _load_single_thumbnail(self, rel_path, img_path, load_id, cache_dir):
         if self.load_id != load_id:
             return
             
         try:
             import hashlib
-            from PIL import Image, ImageTk
             
             path_hash = hashlib.md5(rel_path.encode('utf-8')).hexdigest()
             cache_path = os.path.join(cache_dir, f"{path_hash}.png")
@@ -9088,37 +9256,24 @@ class ImageGalleryViewer(tk.Toplevel):
                 if os.path.getmtime(cache_path) >= os.path.getmtime(img_path):
                     use_cache = True
                     
-            if use_cache:
-                img = Image.open(cache_path)
-            else:
-                img = Image.open(img_path)
-                if hasattr(img, 'draft'):
-                    img.draft('RGB', (120, 120))
-                img.thumbnail((120, 120))
-                if img.mode != 'RGB' and img.mode != 'RGBA':
-                    img = img.convert('RGBA')
-                img.save(cache_path, format="PNG")
-                
-            # Keep photo reference strictly local for now, creating PhotoImage must happen in main thread!
-            # Wait, ImageTk.PhotoImage SHOULD be created in main thread in Tkinter.
-            # So we pass the PIL Image to the main thread.
-            
-            def update_ui(loaded_img=img):
-                if self.load_id == load_id and img_lbl.winfo_exists():
-                    try:
-                        photo = ImageTk.PhotoImage(loaded_img)
-                        img_lbl.configure(image=photo, text="", width=0, height=0)
-                        img_lbl.image = photo  # Keep reference
-                        self.thumbnails.append(photo)
-                    except: pass
-            
-            self.after(0, update_ui)
-            
-        except Exception as e:
-            def update_err():
-                if self.load_id == load_id and img_lbl.winfo_exists():
-                    img_lbl.configure(text="Error", fg="red")
-            self.after(0, update_err)
+            source_path = cache_path if use_cache else img_path
+            with Image.open(source_path) as source:
+                if not use_cache:
+                    source.draft('RGB', (120, 120))
+                    source.thumbnail((120, 120))
+                thumbnail = source.copy() if source.mode in ('RGB', 'RGBA') else source.convert('RGBA')
+                try:
+                    if not use_cache:
+                        thumbnail.save(cache_path, format="PNG")
+                    image = thumbnail.copy()
+                finally:
+                    thumbnail.close()
+
+            if self.load_id == load_id:
+                self._thumbnail_updates.put((load_id, rel_path, image, None))
+        except Exception as exc:
+            if self.load_id == load_id:
+                self._thumbnail_updates.put((load_id, rel_path, None, str(exc)))
 
 
 class KeyCaptureDialog(tk.Toplevel):
@@ -9136,6 +9291,8 @@ class KeyCaptureDialog(tk.Toplevel):
         self.callback = callback
         self.captured_key = ""
         self._pressed_keys = set()
+        self._key_press_binding = None
+        self._key_release_binding = None
         
         self.geometry("380x150")
         self.resizable(False, False)
@@ -9174,28 +9331,33 @@ class KeyCaptureDialog(tk.Toplevel):
         btn_confirm = tk.Button(btn_frame, text="確認 (Confirm)", command=self._confirm, bg=bg_color, fg="white", bd=1, relief="solid", activebackground="#3d3d3d", activeforeground="white", padx=15, pady=2)
         btn_confirm.pack(side="left", padx=10)
         
-        import keyboard
-        self.keyboard_hook = keyboard.hook(self._on_keyboard_event, suppress=True)
+        self._key_press_binding = self.bind("<KeyPress>", self._on_key_press, add="+")
+        self._key_release_binding = self.bind("<KeyRelease>", self._on_key_release, add="+")
         self.focus_force()
 
-    def _on_keyboard_event(self, event):
-        if event.event_type == 'down':
-            key = event.name.lower()
-            key_map = {
-                'left ctrl': 'ctrl', 'right ctrl': 'ctrl',
-                'left alt': 'alt', 'right alt': 'alt',
-                'left shift': 'shift', 'right shift': 'shift',
-                'left windows': 'win', 'right windows': 'win',
-                'enter': 'enter', 'esc': 'esc', 'space': 'space',
-                'backspace': 'backspace', 'delete': 'delete', 'tab': 'tab'
-            }
-            key = key_map.get(key, key)
-            
-            if key not in self._pressed_keys and len(self._pressed_keys) < 4:
-                self._pressed_keys.add(key)
-                self.after(0, self._update_captured_key)
-        
-        return False
+    @staticmethod
+    def _normalize_captured_key(keysym):
+        key_map = {
+            "Control_L": "ctrl", "Control_R": "ctrl",
+            "Alt_L": "alt", "Alt_R": "alt",
+            "Shift_L": "shift", "Shift_R": "shift",
+            "Win_L": "win", "Win_R": "win",
+            "Return": "enter", "Escape": "esc", "space": "space",
+            "BackSpace": "backspace", "Delete": "delete", "Tab": "tab",
+            "Prior": "page up", "Next": "page down",
+        }
+        return key_map.get(keysym, keysym.lower())
+
+    def _on_key_press(self, event):
+        key = self._normalize_captured_key(event.keysym)
+        if key and key not in self._pressed_keys and len(self._pressed_keys) < 4:
+            self._pressed_keys.add(key)
+            self._update_captured_key()
+        return "break"
+
+    def _on_key_release(self, event):
+        self._pressed_keys.discard(self._normalize_captured_key(event.keysym))
+        return "break"
 
     def _update_captured_key(self):
         modifiers = [k for k in ['ctrl', 'alt', 'shift', 'win'] if k in self._pressed_keys]
@@ -9247,10 +9409,12 @@ class KeyCaptureDialog(tk.Toplevel):
         self.focus_force()
         
     def _cleanup_hook(self):
-        if hasattr(self, 'keyboard_hook') and self.keyboard_hook:
-            import keyboard
-            keyboard.unhook(self.keyboard_hook)
-            self.keyboard_hook = None
+        if self._key_press_binding:
+            self.unbind("<KeyPress>", self._key_press_binding)
+            self._key_press_binding = None
+        if self._key_release_binding:
+            self.unbind("<KeyRelease>", self._key_release_binding)
+            self._key_release_binding = None
 
     def _on_close(self):
         self._cleanup_hook()

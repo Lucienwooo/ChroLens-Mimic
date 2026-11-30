@@ -4,6 +4,7 @@ import math
 from typing import Dict, Any, List
 import os
 from urllib.parse import unquote, quote
+from utils.image_paths import normalize_image_reference
 
 class EditorParserMixin:
     def _text_to_json(self, text: str) -> Dict:
@@ -353,6 +354,30 @@ class EditorParserMixin:
                             delay_ms = 50
                             
                         delay_s = delay_ms / 1000.0
+
+                        stick_match = re.fullmatch(r'手把>(LS|RS)\((-?\d+),(-?\d+)\)', action, re.IGNORECASE)
+                        if stick_match:
+                            x, y = int(stick_match.group(2)), int(stick_match.group(3))
+                            if not (-32768 <= x <= 32767 and -32768 <= y <= 32767):
+                                raise ValueError(f'無效的手把搖桿數值: {action}')
+                            events.append({'type': 'gamepad', 'name': stick_match.group(1).upper(), 'x': x, 'y': y,
+                                           'controller': 0, 'time': running_time, '_line_number': line_number})
+                            running_time += parsed_delay
+                            i += 1
+                            continue
+                        gamepad_match = re.fullmatch(r'(?:手把(按下|放開)>([A-Za-z0-9]+)|(按下|放開)(L2|R2)|手把>([A-Za-z0-9]+)\((\d{1,3})\))', action, re.IGNORECASE)
+                        if gamepad_match:
+                            from core.gamepad import BUTTONS, TRIGGERS
+                            verb = gamepad_match.group(1) or gamepad_match.group(3)
+                            name = (gamepad_match.group(2) or gamepad_match.group(4) or gamepad_match.group(5)).upper()
+                            value = int(gamepad_match.group(6)) if gamepad_match.group(6) else (255 if verb == '按下' else 0)
+                            if name not in BUTTONS and name not in TRIGGERS or value > 255:
+                                raise ValueError(f'無效的手把指令: {action}')
+                            events.append({'type': 'gamepad', 'name': name, 'value': value,
+                                           'controller': 0, 'time': running_time, '_line_number': line_number})
+                            running_time += parsed_delay
+                            i += 1
+                            continue
                         
                         coords = re.search(r'\((-?\d+),(-?\d+)\)', action)
                         
@@ -408,7 +433,7 @@ class EditorParserMixin:
                         
                         elif "按下" in action:
                             key = action.replace("按下", "").strip()
-                            if key in ["left", "right", "middle", "左鍵", "右鍵", "中鍵"]:
+                            if key in ["middle", "左鍵", "右鍵", "中鍵"]:
                                 button = "left" if key in ["left", "左鍵"] else "right" if key in ["right", "右鍵"] else "middle"
                                 events.append({"type": "mouse", "event": "down", "button": button, "x": None, "y": None, "time": running_time, "in_target": True, "relative_to_window": True, "_line_number": line_number, "_delay_after": delay_ms})
                             else:
@@ -421,7 +446,7 @@ class EditorParserMixin:
                         
                         elif "放開" in action:
                             key = action.replace("放開", "").strip()
-                            if key in ["left", "right", "middle", "左鍵", "右鍵", "中鍵"]:
+                            if key in ["middle", "左鍵", "右鍵", "中鍵"]:
                                 button = "left" if key in ["left", "左鍵"] else "right" if key in ["right", "右鍵"] else "middle"
                                 events.append({"type": "mouse", "event": "up", "button": button, "x": None, "y": None, "time": running_time, "in_target": True, "relative_to_window": True, "_line_number": line_number, "_delay_after": delay_ms})
                             else:
@@ -478,6 +503,7 @@ class EditorParserMixin:
             "speed": "100",
             "repeat": "1",
             "repeat_time": "00:00:00",
+            "stop_condition": "repeat",
             "repeat_interval": "00:00:00",
             "random_interval": False,
             "script_hotkey": "",
@@ -485,10 +511,32 @@ class EditorParserMixin:
             "window_info": None
         }
         
+        self._normalize_image_references(events)
         return {
             "events": events,
             "settings": settings
         }
+
+    def _normalize_image_references(self, events: List[Dict[str, Any]]) -> None:
+        """Store image action commands by filename so gallery folders remain portable."""
+        for event in events:
+            image_name = event.get("image")
+            if (
+                event.get("type") in {"click_image", "move_to_image", "wait_image", "if_image_exists"}
+                and isinstance(image_name, str)
+                and not image_name.startswith("AI:")
+            ):
+                portable = normalize_image_reference(image_name)
+                if '/' not in image_name and '\\' not in image_name:
+                    event['image'] = portable
+                    continue
+                from utils.image_paths import ImageReferenceIndex, resolve_image_path
+                root = getattr(self, 'images_dir', '')
+                index = ImageReferenceIndex(root)
+                index.refresh()
+                matches = index.by_name.get(portable.casefold(), [])
+                if len(matches) == 1 and resolve_image_path(image_name, root):
+                    event['image'] = portable
 
 
     def _parse_line_to_data(self, line):
@@ -2021,6 +2069,16 @@ class EditorParserMixin:
                     lines.append(f"{char * 30}\n")
                     continue
 
+                if event_type == "gamepad":
+                    name = event.get('name', '').upper()
+                    if name in ('LS', 'RS'):
+                        lines.append(f">手把>{name}({int(event.get('x', 0))},{int(event.get('y', 0))}){time_suffix}\n")
+                        continue
+                    value = int(event.get('value', 0))
+                    action = f"手把{'按下' if value else '放開'}>{name}" if value in (0, 255) else f"手把>{name}({value})"
+                    lines.append(f">{action}{time_suffix}\n")
+                    continue
+
                 if event_type == "keyboard":
                     key_name = event.get("name", "")
                     
@@ -2657,4 +2715,3 @@ class EditorParserMixin:
         
         return None
     
-

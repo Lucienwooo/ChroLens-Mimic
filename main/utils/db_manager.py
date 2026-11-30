@@ -1,6 +1,5 @@
 import sqlite3
 import os
-import time
 
 class GalleryDBManager:
     def __init__(self, db_path):
@@ -23,6 +22,10 @@ class GalleryDBManager:
             # Create indexes for faster searching
             cursor.execute('CREATE INDEX IF NOT EXISTS idx_folder ON images(folder)')
             cursor.execute('CREATE INDEX IF NOT EXISTS idx_name ON images(name)')
+            cursor.execute('CREATE INDEX IF NOT EXISTS idx_modified_time ON images(modified_time)')
+            cursor.execute('CREATE INDEX IF NOT EXISTS idx_folder_modified_time ON images(folder, modified_time)')
+            cursor.execute('CREATE INDEX IF NOT EXISTS idx_name_nocase ON images(name COLLATE NOCASE)')
+            cursor.execute('CREATE INDEX IF NOT EXISTS idx_folder_name_nocase ON images(folder, name COLLATE NOCASE)')
             conn.commit()
 
     def sync_directory(self, images_root):
@@ -30,11 +33,14 @@ class GalleryDBManager:
         Synchronize the database with the physical directory.
         Adds new files, updates modified files, removes deleted files.
         """
-        if not os.path.exists(images_root):
-            return
+        if not os.path.isdir(images_root):
+            raise FileNotFoundError(f"Image directory does not exist: {images_root}")
 
         current_files = {}
-        for root, dirs, files in os.walk(images_root):
+        def raise_walk_error(error):
+            raise error
+
+        for root, dirs, files in os.walk(images_root, onerror=raise_walk_error):
             # Ignore hidden directories like .thumbnails
             dirs[:] = [d for d in dirs if not d.startswith('.')]
             for f in files:
@@ -44,16 +50,13 @@ class GalleryDBManager:
                     folder = os.path.relpath(root, images_root).replace('\\', '/')
                     if folder == '.':
                         folder = ''
-                    try:
-                        stat = os.stat(abs_path)
-                        current_files[rel_path] = {
-                            'name': f,
-                            'folder': folder,
-                            'modified_time': stat.st_mtime,
-                            'size': stat.st_size
-                        }
-                    except Exception:
-                        pass
+                    stat = os.stat(abs_path)
+                    current_files[rel_path] = {
+                        'name': f,
+                        'folder': folder,
+                        'modified_time': stat.st_mtime,
+                        'size': stat.st_size
+                    }
 
         with sqlite3.connect(self.db_path) as conn:
             cursor = conn.cursor()
@@ -98,7 +101,7 @@ class GalleryDBManager:
             cursor.execute('SELECT DISTINCT folder FROM images ORDER BY folder')
             return [row[0] for row in cursor.fetchall()]
 
-    def search_images(self, folder=None, keyword=None):
+    def search_images(self, folder=None, keyword=None, sort_by="time", sort_asc=False):
         query = 'SELECT rel_path, name, folder FROM images WHERE 1=1'
         params = []
         if folder is not None:
@@ -107,8 +110,12 @@ class GalleryDBManager:
         if keyword:
             query += ' AND name LIKE ?'
             params.append(f'%{keyword}%')
-        
-        query += ' ORDER BY modified_time DESC'
+
+        direction = 'ASC' if sort_asc else 'DESC'
+        if sort_by == "name":
+            query += f' ORDER BY name COLLATE NOCASE {direction}, modified_time DESC'
+        else:
+            query += f' ORDER BY modified_time {direction}'
         
         with sqlite3.connect(self.db_path) as conn:
             cursor = conn.cursor()

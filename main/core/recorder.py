@@ -51,12 +51,8 @@ try:
     from vision.image_matcher import get_matcher, HybridMatcher, _validate_masked_match
     IMAGE_MATCHER_AVAILABLE = True
 except ImportError:
-    try:
-        from vision.image_matcher import get_matcher, HybridMatcher, _validate_masked_match
-        IMAGE_MATCHER_AVAILABLE = True
-    except ImportError:
-        IMAGE_MATCHER_AVAILABLE = False
-        print("️ 強化圖片辨識模組未載入")
+    IMAGE_MATCHER_AVAILABLE = False
+    print("強化圖片辨識模組未載入")
 
 if not IMAGE_MATCHER_AVAILABLE:
     def _validate_masked_match(screen_gray, template_gray, mask, match_loc, score):
@@ -643,6 +639,7 @@ class CoreRecorder:
         self.events = []
         self._record_thread = None
         self._play_thread = None
+        self._mouse_dispatch_lock = threading.Lock()
         self._record_start_time = None
         self._mouse_events = []
         self._keyboard_recording = False
@@ -1026,7 +1023,7 @@ class CoreRecorder:
         
         return self.paused
 
-    def _is_point_in_target_window(self, x, y):
+    def _is_point_in_target_window(self, x, y, *, fail_closed=False):
         """檢查座標是否在目標視窗內"""
         if not self._target_hwnd:
             return True  # 沒有設定目標視窗，全部接受
@@ -1046,7 +1043,7 @@ class CoreRecorder:
                     break
             return False
         except:
-            return True  # 發生錯誤時不過濾
+            return not fail_closed
 
     def _record_loop(self):
         """錄製主迴圈"""
@@ -1309,7 +1306,7 @@ class CoreRecorder:
             jitter_mode: 是否開啟時間抖動
             random_pos: 是否開啟座標隨機
         """
-        if self.playing or not self.events:
+        if self.playing or (self._play_thread and self._play_thread.is_alive()) or not self.events:
             return False
         
         # 設定防偵測模式
@@ -1344,8 +1341,9 @@ class CoreRecorder:
 
     def stop_play(self):
         """停止執行（強化版 - 確保狀態正確重置）"""
-        was_playing = self.playing
-        self.playing = False
+        with self._mouse_dispatch_lock:
+            was_playing = self.playing
+            self.playing = False
         self.paused = False
         
         if was_playing:
@@ -2653,6 +2651,8 @@ class CoreRecorder:
                 )
                 
                 #  強化：必須找到圖片才執行點擊
+                if not self.playing:
+                    return
                 if pos is None:
                     self.logger(f"[點擊圖片]  未找到圖片 '{image_name}'，跳過點擊")
                     return  # 直接返回，不執行任何點擊動作
@@ -2707,7 +2707,9 @@ class CoreRecorder:
                                     self.logger(f"[彈性點擊] 追蹤預測偏移 ({offset_x}, {offset_y})")
                         # center 模式不偏移，直接使用中心點
                     
-                    if self._target_hwnd and not self._is_point_in_target_window(x, y):
+                    if not self.playing:
+                        return
+                    if self._target_hwnd and not self._is_point_in_target_window(x, y, fail_closed=True):
                         self.logger(f"[點擊圖片] 位置 ({x}, {y}) 被其他視窗覆蓋，已跳過點擊")
                         return
                     # 修復點擊：快速模式下跳過貝茲曲線擬真移動，並將定位與按鍵延遲壓縮至極限
@@ -2720,9 +2722,8 @@ class CoreRecorder:
                     # 快速模式下使用 5ms 定位休眠與 10ms 按鍵休眠
                     time.sleep(0.005 if is_fast else 0.02)
                     
-                    self._mouse_event_enhanced('down', button=button)
-                    time.sleep(0.01 if is_fast else 0.05) 
-                    self._mouse_event_enhanced('up', button=button)
+                    if not self._tap_mouse(button, 0.01 if is_fast else 0.05):
+                        return
                     
                     self.logger(f"[點擊圖片] 已點擊 {button} 於 ({x}, {y})")
                     
@@ -2902,7 +2903,6 @@ class CoreRecorder:
         elif event['type'] == 'click_text':
             try:
                 from vision.ocr_trigger import OCRTrigger
-                import win32api, win32con
                 
                 target_text = event.get('target_text', '')
                 region = event.get('region', None)
@@ -2929,14 +2929,13 @@ class CoreRecorder:
                     # 加上偏移量
                     x += event.get('offset_x', 0)
                     y += event.get('offset_y', 0)
+                    if not self._can_click_visual_point(x, y):
+                        return 'failure'
                     
                     self.logger(f"[OCR]  目標文字座標: {pos}, 最終點擊座標: ({x}, {y})")
                     win32api.SetCursorPos((x, y))
                     time.sleep(0.05)
-                    self._mouse_event_enhanced('down', button='left')
-                    time.sleep(0.05)
-                    self._mouse_event_enhanced('up', button='left')
-                    return 'success'
+                    return 'success' if self._tap_mouse('left', 0.05) else 'failure'
                 else:
                     self.logger(f"[OCR]  未找到文字: {target_text}")
                     return 'failure'
@@ -2950,7 +2949,6 @@ class CoreRecorder:
             try:
                 from vision.ocr_trigger import OCRTrigger
                 import keyboard
-                import win32api, win32con
                 
                 anchor = event.get('anchor_text', '')
                 is_image_anchor = event.get('is_image_anchor', False)
@@ -3021,7 +3019,6 @@ class CoreRecorder:
         # 圖片錨點點擊：click_image_anchor
         elif event['type'] == 'click_image_anchor':
             try:
-                import win32api, win32con
                 image_name = event.get('image', '')
                 off_x = event.get('offset_x', 0)
                 off_y = event.get('offset_y', 0)
@@ -3031,13 +3028,12 @@ class CoreRecorder:
                 res = self._find_image_on_screen(image_name)
                 if res:
                     x, y = res[0] + off_x, res[1] + off_y
+                    if not self._can_click_visual_point(x, y):
+                        return 'failure'
                     self.logger(f"[視覺]  找到圖片，點擊座標: ({x}, {y})")
                     win32api.SetCursorPos((x, y))
                     time.sleep(0.05)
-                    self._mouse_event_enhanced('down', button='left')
-                    time.sleep(0.05)
-                    self._mouse_event_enhanced('up', button='left')
-                    return 'success'
+                    return 'success' if self._tap_mouse('left', 0.05) else 'failure'
                 else:
                     self.logger(f"[視覺]  找不到圖片錨點: {image_name}")
                     return 'failure'
@@ -3050,7 +3046,6 @@ class CoreRecorder:
             try:
                 from vision.ocr_trigger import OCRTrigger
                 import keyboard
-                import win32api, win32con
                 
                 self.logger("[AI] 正在全螢幕掃描驗證碼區塊...")
                 
@@ -3236,15 +3231,16 @@ class CoreRecorder:
                             
                             # 執行對應動作
                             if action == 'click':
+                                if not self._can_click_visual_point(*pos):
+                                    return 'failure'
                                 button = img_config.get('button', 'left')
                                 return_to_origin = img_config.get('return_to_origin', False)  # 預設不返回原位,避免游標跳回
                                 original_pos = win32api.GetCursorPos() if return_to_origin else None
                                 
                                 ctypes.windll.user32.SetCursorPos(pos[0], pos[1])
                                 time.sleep(0.01)
-                                self._mouse_event_enhanced('down', button=button)
-                                time.sleep(0.05)
-                                self._mouse_event_enhanced('up', button=button)
+                                if not self._tap_mouse(button, 0.05):
+                                    return 'failure'
                                 self.logger(f"[多圖辨識]  已點擊 {img_name}")
                                 
                                 if return_to_origin and original_pos:
@@ -3740,6 +3736,18 @@ class CoreRecorder:
     
     # ==================== 滑鼠事件處理 ====================
 
+    def _can_click_visual_point(self, x, y):
+        return self.playing and self._is_point_in_target_window(x, y, fail_closed=True)
+
+    def _tap_mouse(self, button, duration):
+        if not self._mouse_event_enhanced('down', button=button):
+            return False
+        try:
+            time.sleep(duration)
+        finally:
+            self._mouse_event_enhanced('up', button=button)
+        return True
+
     def _mouse_event_enhanced(self, event, button='left', delta=0):
         """增強版滑鼠事件執行（更精確穩定）"""
         user32 = ctypes.windll.user32
@@ -3799,10 +3807,14 @@ class CoreRecorder:
                 inp.u.mi = MOUSEINPUT(0, 0, 0, flag, 0, None)
                 
                 # 使用 SendInput 發送輸入（硬體級別）
-                result = user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(inp))
+                with self._mouse_dispatch_lock:
+                    if event == 'down' and not self.playing:
+                        return False
+                    result = user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(inp))
                 
                 if result == 0:
                     self.logger(f"SendInput 失敗: {ctypes.get_last_error()}")
+                return bool(result)
                 
             elif event == 'wheel':
                 # 滾輪事件
@@ -4238,6 +4250,7 @@ class CoreRecorder:
             pass
 
     def _find_image_on_screen_impl(self, image_name_or_path, threshold=0.8, region=None, multi_scale=True, fast_mode=False, use_features_fallback=True, show_border=False, enable_tracking=False, strict_mode=True):
+        cancelled = (lambda: not self.playing) if self.playing else None
         # 讀取單獨腳本指定的辨識容錯率
         global_th = getattr(self, "image_threshold", 0)
         if global_th > 0:
@@ -4259,7 +4272,6 @@ class CoreRecorder:
         # v2.9.0 整合全新 HybridMatcher 強化辨識模組
         if IMAGE_MATCHER_AVAILABLE and self._hybrid_matcher:
             try:
-                self._hybrid_matcher.threshold = threshold
                 search_region = region
 
                 if (enable_tracking or self._tracking_mode.get(image_name_or_path, False)) and region is None:
@@ -4279,8 +4291,11 @@ class CoreRecorder:
                     exact_mode=strict_mode,
                     fast_mode=fast_mode,
                     use_features=use_features_fallback,
-                    show_border=show_border
+                    show_border=show_border,
+                    cancelled=cancelled,
                 )
+                if cancelled and cancelled():
+                    return None
 
                 if pos:
                     if enable_tracking or self._tracking_mode.get(image_name_or_path, False):
@@ -4308,8 +4323,11 @@ class CoreRecorder:
                         exact_mode=strict_mode,
                         fast_mode=fast_mode,
                         use_features=use_features_fallback,
-                        show_border=show_border
+                        show_border=show_border,
+                        cancelled=cancelled,
                     )
+                    if cancelled and cancelled():
+                        return None
                     if pos:
                         self._update_motion_history(image_name_or_path, pos[0], pos[1])
                         self.logger(f"[追蹤] 全螢幕找到於 ({pos[0]}, {pos[1]})")
@@ -4871,79 +4889,6 @@ class CoreRecorder:
         """
         return YOLO_AVAILABLE and self._yolo_detector is not None
 
-    def find_image_by_features(self, template, screen_cv, threshold=0.7, min_match_count=10):
-        """使用特徵點匹配尋找圖片（Template Matching 的備案方法）
-        
-        Args:
-            template: 模板圖片 (BGR)
-            screen_cv: 螢幕截圖 (BGR)
-            threshold: Lowe's ratio test 閾值 (0-1)
-            min_match_count: 最小匹配點數量
-            
-        Returns:
-            (center_x, center_y, match_count) 如果找到，否則 (None, None, 0)
-        """
-        try:
-            #  使用 ORB 特徵檢測器（快速且免費）
-            orb = cv2.ORB_create(nfeatures=2000)  # 增加特徵點數量
-            
-            # 檢測關鍵點和描述符
-            kp1, des1 = orb.detectAndCompute(template, None)
-            kp2, des2 = orb.detectAndCompute(screen_cv, None)
-            
-            if des1 is None or des2 is None:
-                self.logger("[特徵匹配] 無法提取特徵點")
-                return None, None, 0
-            
-            #  使用 BFMatcher 進行特徵點匹配
-            bf = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=False)
-            matches = bf.knnMatch(des1, des2, k=2)
-            
-            #  Lowe's ratio test 篩選優質匹配
-            good_matches = []
-            for match_pair in matches:
-                if len(match_pair) == 2:
-                    m, n = match_pair
-                    if m.distance < threshold * n.distance:
-                        good_matches.append(m)
-            
-            match_count = len(good_matches)
-            self.logger(f"[特徵匹配] 找到 {match_count} 個優質匹配點（最小需求：{min_match_count}）")
-            
-            if match_count >= min_match_count:
-                #  使用 RANSAC 計算單應性矩陣
-                src_pts = np.float32([kp1[m.queryIdx].pt for m in good_matches]).reshape(-1, 1, 2)
-                dst_pts = np.float32([kp2[m.trainIdx].pt for m in good_matches]).reshape(-1, 1, 2)
-                
-                M, mask = cv2.findHomography(src_pts, dst_pts, cv2.RANSAC, 5.0)
-                
-                if M is not None:
-                    # 計算模板四個角點在螢幕上的位置
-                    h, w = template.shape[:2]
-                    pts = np.float32([[0, 0], [0, h-1], [w-1, h-1], [w-1, 0]]).reshape(-1, 1, 2)
-                    dst = cv2.perspectiveTransform(pts, M)
-                    
-                    # 計算中心點
-                    center_x = int(np.mean(dst[:, 0, 0]))
-                    center_y = int(np.mean(dst[:, 0, 1]))
-                    
-                    # 驗證中心點是否在合理範圍內
-                    if 0 <= center_x < screen_cv.shape[1] and 0 <= center_y < screen_cv.shape[0]:
-                        self.logger(f"[特徵匹配]  找到圖片於 ({center_x}, {center_y})，匹配點數：{match_count}")
-                        return center_x, center_y, match_count
-                    else:
-                        self.logger(f"[特徵匹配]  中心點超出螢幕範圍")
-                else:
-                    self.logger(f"[特徵匹配]  無法計算單應性矩陣")
-            
-            return None, None, match_count
-            
-        except Exception as e:
-            self.logger(f"[特徵匹配] 錯誤：{e}")
-            import traceback
-            traceback.print_exc()
-            return None, None, 0
-    
     def find_images_in_snapshot(self, snapshot, template_list, threshold=0.92, fast_mode=True):
         """在同一張螢幕截圖中批次搜尋多張圖片（一次截圖，多次匹配）
         
@@ -5185,15 +5130,14 @@ class CoreRecorder:
         elif action_type == "click":
             # 點擊圖片位置 (啟用快速模式)
             pos = self.find_image_on_screen(target_name, threshold, region, fast_mode=True)
-            if pos:
+            if pos and self._can_click_visual_point(*pos):
                 # 移動至圖片實體座標並稍微延遲確保系統定位
                 ctypes.windll.user32.SetCursorPos(pos[0], pos[1])
                 time.sleep(0.005)
                 
                 # 採用硬體級別的 SendInput 發送點擊，防止在遊戲中失效
-                self._mouse_event_enhanced('down', button=button)
-                time.sleep(0.01)
-                self._mouse_event_enhanced('up', button=button)
+                if not self._tap_mouse(button, 0.01):
+                    return False
                 
                 self.logger(f"[圖片辨識] 已{button}鍵點擊 {target_name}")
                 return True

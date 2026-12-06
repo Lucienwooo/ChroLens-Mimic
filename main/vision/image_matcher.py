@@ -21,6 +21,7 @@ import sys
 import time
 import ctypes
 import platform
+from concurrent.futures import ThreadPoolExecutor
 from utils.image_paths import resolve_image_path
 
 import numpy as np
@@ -308,7 +309,7 @@ class MultiScaleMatcher:
     def _build_scale_list(self, fast_mode: bool) -> list:
         """建立搜尋尺度列表，優先包含系統 DPI 縮放比。"""
         if fast_mode:
-            return [1.0, 0.5, 0.75, 1.25, 1.5, 1.75, 2.0, 2.125, 2.25]
+            return [1.0, 0.5, 0.75, 0.9, 1.1, 1.25, 1.5, 1.75, 2.0, 2.125, 2.25]
         else:
             # 完整模式
             scales = list(self._FULL_SCALES)
@@ -323,7 +324,9 @@ class MultiScaleMatcher:
              screen_bgr: "np.ndarray | None" = None,
              template_bgr: "np.ndarray | None" = None,
              region_offset: tuple = (0, 0),
-             fast_mode: bool = False
+             fast_mode: bool = False,
+             cancelled=None,
+             threshold=None
              ) -> "tuple[int,int,float,float] | None":
         """
         在 screen_gray 中尋找 template_gray。
@@ -345,6 +348,7 @@ class MultiScaleMatcher:
         try:
             sh, sw = screen_gray.shape[:2]
             scales = self._build_scale_list(fast_mode)
+            threshold = self.threshold if threshold is None else threshold
 
             best_val = -1.0
             best_loc = None
@@ -353,13 +357,14 @@ class MultiScaleMatcher:
             best_raw = -1.0
 
             def match_scale(scale):
-                nonlocal best_val, best_loc, best_size, best_scale, best_mask, best_raw
+                if cancelled and cancelled():
+                    return -1.0, None
                 tw_s = int(round(template_gray.shape[1] * scale))
                 th_s = int(round(template_gray.shape[0] * scale))
 
                 # 過濾無效尺寸
                 if tw_s < 8 or th_s < 8 or tw_s > sw or th_s > sh:
-                    return
+                    return -1.0, None
 
                 # 縮放模板和遮罩
                 if abs(scale - 1.0) < 0.001:
@@ -376,14 +381,21 @@ class MultiScaleMatcher:
                     result = cv2.matchTemplate(screen_gray, t_scaled,
                                                cv2.TM_CCORR_NORMED, mask=m_scaled)
                 else:
+                    if np.ptp(t_scaled) == 0:
+                        return -1.0, None
                     result = cv2.matchTemplate(screen_gray, t_scaled, cv2.TM_CCOEFF_NORMED)
 
+                peak = -1.0
                 candidate_limit = 3 if self.use_hsv_verify and screen_bgr is not None and template_bgr is not None else 1
                 for _ in range(candidate_limit):
                     _, raw_val, _, max_loc = cv2.minMaxLoc(result)
-                    if np.isfinite(raw_val):
-                        best_raw = max(best_raw, raw_val)
-                    if raw_val < self.threshold:
+                    if m_scaled is not None and not np.isfinite(raw_val):
+                        result[~np.isfinite(result)] = -1.0
+                        _, raw_val, _, max_loc = cv2.minMaxLoc(result)
+                    if not np.isfinite(raw_val):
+                        break
+                    peak = max(peak, raw_val)
+                    if raw_val < threshold:
                         break
 
                     max_val = raw_val
@@ -405,14 +417,8 @@ class MultiScaleMatcher:
                             m_scaled,
                         )
 
-                    if color_ok and max_val >= self.threshold:
-                        if max_val > best_val:
-                            best_val = max_val
-                            best_loc = max_loc
-                            best_size = (tw_s, th_s)
-                            best_scale = scale
-                            best_mask = m_scaled
-                        break
+                    if color_ok and max_val >= threshold:
+                        return peak, (max_val, max_loc, (tw_s, th_s), scale)
 
                     x, y = max_loc
                     half_width = max(1, tw_s // 2)
@@ -421,21 +427,41 @@ class MultiScaleMatcher:
                         max(0, y - half_height):min(result.shape[0], y + half_height + 1),
                         max(0, x - half_width):min(result.shape[1], x + half_width + 1),
                     ] = -1.0
+                return peak, None
 
-            best_mask = None
-            for scale in scales:
-                match_scale(scale)
-                # 只有原尺寸、經色彩驗證的高信心候選才提早結束。
-                if fast_mode and scale == 1.0 and best_loc is not None and best_val >= max(self.threshold, 0.97):
-                    break
+            def collect(results):
+                nonlocal best_raw, best_val, best_loc, best_size, best_scale
+                for peak, candidate in results:
+                    best_raw = max(best_raw, peak)
+                    if candidate is not None and candidate[0] > best_val:
+                        best_val, best_loc, best_size, best_scale = candidate
 
-            if fast_mode and best_val < self.threshold and (best_raw >= 0.14 or best_raw < 0):
-                for scale in (0.33, 0.35, 0.36, 0.37, 0.38, 0.4, 0.45, 0.5, 0.6, 0.7, 2.5, 2.6, 2.7, 2.8, 3.0):
-                    if scale not in scales:
-                        match_scale(scale)
+            if fast_mode:
+                for scale in scales[:2]:
+                    collect((match_scale(scale),))
+                    early_threshold = 0.97 if scale == 1.0 else 0.995
+                    if best_val >= max(threshold, early_threshold):
+                        break
+                else:
+                    remaining = scales[2:]
+                    extra_scales = (0.33, 0.35, 0.36, 0.37, 0.38, 0.4, 0.45, 0.6, 0.7, 2.5, 2.6, 2.7, 2.8, 3.0)
+                    if sw * sh >= 1_500_000:
+                        with ThreadPoolExecutor(max_workers=3) as pool:
+                            collect(pool.map(match_scale, remaining))
+                            if best_val < threshold and (best_raw >= 0.14 or best_raw < 0):
+                                collect(pool.map(match_scale, extra_scales))
+                    else:
+                        collect(map(match_scale, remaining))
+                        if best_val < threshold and (best_raw >= 0.14 or best_raw < 0):
+                            collect(map(match_scale, extra_scales))
+            else:
+                collect(map(match_scale, scales))
 
-            if best_val < self.threshold or best_loc is None:
-                self._log(f"[MultiScaleMatcher] 未達閾值 (最高原始分數={best_raw:.3f}, 閾值={self.threshold})")
+            if cancelled and cancelled():
+                return None
+
+            if best_val < threshold or best_loc is None:
+                self._log(f"[MultiScaleMatcher] 未達閾值 (最高原始分數={best_raw:.3f}, 閾值={threshold})")
                 return None
 
             tw, th = best_size
@@ -737,14 +763,15 @@ class HybridMatcher:
         載入並快取圖片。回傳 (bgr, gray, mask) 或 None。
         支援 RGBA 透明遮罩（.png with alpha）。
         """
-        if image_path in self._cache:
-            return self._cache[image_path]
-
-        if not _CV2_AVAILABLE or not os.path.exists(image_path):
-            self._log(f"[HybridMatcher] 找不到圖片: {image_path}")
+        if not _CV2_AVAILABLE:
             return None
 
         try:
+            stat = os.stat(image_path)
+            stamp = (stat.st_mtime_ns, stat.st_size)
+            cached = self._cache.get(image_path)
+            if cached is not None and cached[0] == stamp:
+                return cached[1]
             with open(image_path, 'rb') as f:
                 data = f.read()
             arr = np.frombuffer(data, dtype=np.uint8)
@@ -767,7 +794,7 @@ class HybridMatcher:
 
             gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
             result = (bgr, gray, mask)
-            self._cache[image_path] = result
+            self._cache[image_path] = (stamp, result)
             return result
 
         except Exception as e:
@@ -786,7 +813,8 @@ class HybridMatcher:
              exact_mode: bool = True,
              fast_mode: bool = False,
              use_features: bool = True,
-             show_border: bool = False
+             show_border: bool = False,
+             cancelled=None
              ) -> "tuple[int,int] | None":
         """
         主要搜尋介面。
@@ -821,6 +849,12 @@ class HybridMatcher:
         if img_data is None:
             return None
         tmpl_bgr, tmpl_gray, tmpl_mask = img_data
+        cache_key = (image_path, tuple(region) if region else None)
+        if tmpl_mask is None and np.ptp(tmpl_gray) == 0:
+            self._log(f"[HybridMatcher] 模板缺少可比對的灰階特徵: {image_name}")
+            return None
+        if tmpl_mask is not None and not np.any(tmpl_mask):
+            return None
 
         # 計算截圖區域
         if region:
@@ -832,6 +866,8 @@ class HybridMatcher:
             offset = (0, 0)
 
         # ── 一次性截圖 (直接取得 BGR 與 Gray 避免二次截圖造成效能耗損) ──
+        if cancelled and cancelled():
+            return None
         t0 = time.perf_counter()
         scr_bgr = capture_screen_bgr(cap_region)
         if scr_bgr is None:
@@ -847,8 +883,8 @@ class HybridMatcher:
         self._log(f"[HybridMatcher] 截圖尺寸={sw}x{sh}, 模板={tmpl_gray.shape[1]}x{tmpl_gray.shape[0]}")
 
         # ── 局部記憶追蹤 (在快速模式下，如先前有成功座標，先進行 ±350px 範圍的比對，耗時只需 2-3ms) ──
-        if fast_mode and image_name in self._local_cache:
-            last_cx, last_cy = self._local_cache[image_name]
+        if fast_mode and cache_key in self._local_cache:
+            last_cx, last_cy = self._local_cache[cache_key]
             half_w = 350
             # 計算相對於當前截圖 (scr_gray) 的局部邊界
             lx1 = max(0, last_cx - half_w)
@@ -889,14 +925,14 @@ class HybridMatcher:
                     if color_ok:
                         cx = lx1 + max_loc[0] + tmpl_gray.shape[1] // 2 + offset[0]
                         cy = ly1 + max_loc[1] + tmpl_gray.shape[0] // 2 + offset[1]
-                        self._local_cache[image_name] = (cx - offset[0], cy - offset[1])
+                        self._local_cache[cache_key] = (cx - offset[0], cy - offset[1])
                         dt = (time.perf_counter() - t0) * 1000
                         self._log(f"[HybridMatcher] Local cache match ({cx},{cy}) score={max_val:.3f} elapsed={dt:.1f}ms")
                         return (cx, cy)
-                    self._local_cache.pop(image_name, None)
+                    self._local_cache.pop(cache_key, None)
                 else:
                     self._log("[HybridMatcher] 局部記憶追蹤失敗，退回全螢幕搜尋")
-                    self._local_cache.pop(image_name, None)
+                    self._local_cache.pop(cache_key, None)
 
         # ── 策略 1: 精確比對 ──
         if exact_mode:
@@ -919,7 +955,7 @@ class HybridMatcher:
                     )
                 )
                 if color_ok:
-                    self._local_cache[image_name] = (cx - offset[0], cy - offset[1])
+                    self._local_cache[cache_key] = (cx - offset[0], cy - offset[1])
                     dt = (time.perf_counter() - t0) * 1000
                     self._log(f"[HybridMatcher] ExactMatcher match ({cx},{cy}) score={acc:.3f} elapsed={dt:.1f}ms")
                     return (cx, cy)
@@ -986,7 +1022,7 @@ class HybridMatcher:
                             if color_ok:
                                 cx = fx1 + fine_loc[0] + tw_t // 2 + offset[0]
                                 cy = fy1 + fine_loc[1] + th_t // 2 + offset[1]
-                                self._local_cache[image_name] = (cx - offset[0], cy - offset[1])
+                                self._local_cache[cache_key] = (cx - offset[0], cy - offset[1])
                                 dt = (time.perf_counter() - t0) * 1000
                                 self._log(f"[HybridMatcher] Pyramid fast match ({cx},{cy}) score={fine_max:.3f} elapsed={dt:.1f}ms")
                                 return (cx, cy)
@@ -994,19 +1030,22 @@ class HybridMatcher:
                 self._log(f"[HybridMatcher] 金字塔比對出錯: {pyr_err}，退回傳統比對")
 
         # ── 策略 2: 傳統多尺度/單尺度比對 ──
-        self._multi.threshold = th
         result2 = self._multi.find(
             scr_gray, tmpl_gray,
             mask=tmpl_mask,
             screen_bgr=scr_bgr,
             template_bgr=tmpl_bgr,
             region_offset=offset,
-            fast_mode=fast_mode
+            fast_mode=fast_mode,
+            cancelled=cancelled,
+            threshold=th,
         )
+        if cancelled and cancelled():
+            return None
         
         if result2:
             cx, cy, conf, scale = result2
-            self._local_cache[image_name] = (cx - offset[0], cy - offset[1])
+            self._local_cache[cache_key] = (cx - offset[0], cy - offset[1])
             dt = (time.perf_counter() - t0) * 1000
             self._log(f"[HybridMatcher] MultiScale 成功 ({cx},{cy}) "
                       f"信心度={conf:.3f} 尺度={scale:.3f} 耗時={dt:.1f}ms")
@@ -1030,6 +1069,7 @@ class HybridMatcher:
     def clear_cache(self):
         """清除圖片快取。"""
         self._cache.clear()
+        self._local_cache.clear()
         self._log("[HybridMatcher] 圖片快取已清除")
 
 

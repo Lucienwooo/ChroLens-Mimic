@@ -202,11 +202,6 @@ UI_TRANSLATIONS = {
     "運算式 / 條件": {"English": "Expression / Cond", "日本語": "式 / 条件"},
 }
 
-def get_ui_text(zh_text, lang_code):
-    if lang_code == "繁體中文" or zh_text not in UI_TRANSLATIONS:
-        return zh_text
-    return UI_TRANSLATIONS[zh_text].get(lang_code, zh_text)
-
 REVERSE_MAP = {v: k for k, v in COMMAND_MAP_EN.items()}
 for k, v in COMMAND_MAP_JP.items():
     REVERSE_MAP[v] = k
@@ -448,5 +443,3 @@ def translate_ui_string(ui_string: str, lang_code: str) -> str:
             if res.endswith(zh_cmd):
                 res = res[:-len(zh_cmd)] + target_cmd
     return res
-    
-    

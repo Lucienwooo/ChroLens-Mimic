@@ -15,6 +15,7 @@ from tkinter import font as tkfont
 import json
 import os
 import queue
+import tempfile
 from utils.db_manager import GalleryDBManager
 from utils.image_paths import ImageReferenceIndex, normalize_image_reference, resolve_image_path
 from ui.font_utils import LINE_SEED_FONT_LOADED, font_tuple
@@ -719,9 +720,6 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         # 設定最小視窗尺寸，確保按鈕群不被遮住
         self.minsize(1405, 995)
         
-        # 設定視窗圖標(與主程式相同)
-        set_window_icon(self)
-        
         # 預設按鍵持續時間 (毫秒)
         self.default_key_duration = 50
         
@@ -747,8 +745,8 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         self.modules_dir = self._get_modules_dir()
         os.makedirs(self.modules_dir, exist_ok=True)
         
-        # 圖片編號計數器（自動命名 pic01, pic02...）
-        self._pic_counter = self._get_next_pic_number()
+        # 沿用截圖流程，在需要自動命名時才掃描圖庫。
+        self._pic_counter = 1
         
         self._create_ui()
         self._apply_mimic_theme()
@@ -800,22 +798,16 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         apply(self)
         _apply_mimic_control_style(self)
 
-    def _get_images_dir(self):
-        """獲取圖片儲存目錄"""
+    def _get_script_dir(self):
         if self.script_path:
-            script_dir = os.path.dirname(self.script_path)
-            return os.path.join(script_dir, "images")
-        parent_script_dir = getattr(self.parent, "script_dir", None)
-        if parent_script_dir:
-            return os.path.join(parent_script_dir, "images")
-        return os.path.join(os.getcwd(), "scripts", "images")
+            return os.path.dirname(os.path.abspath(self.script_path))
+        return getattr(self.parent, "script_dir", None) or os.path.join(os.getcwd(), "scripts")
+
+    def _get_images_dir(self):
+        return os.path.join(self._get_script_dir(), "images")
     
     def _get_modules_dir(self):
-        """獲取自訂模組目錄"""
-        if self.script_path:
-            script_dir = os.path.dirname(self.script_path)
-            return os.path.join(script_dir, "modules")
-        return os.path.join(os.getcwd(), "scripts", "modules")
+        return os.path.join(self._get_script_dir(), "modules")
     
     def _get_next_pic_number(self):
         """獲取下一個可用的圖片編號（pic01, pic02...）
@@ -2048,24 +2040,6 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             return command[:27] + "..."
         return command
     
-    def _create_rounded_rectangle(self, x1, y1, x2, y2, radius=10, **kwargs):
-        """創建圓角矩形（模擬Workflow風格）"""
-        points = [
-            x1 + radius, y1,
-            x2 - radius, y1,
-            x2, y1,
-            x2, y1 + radius,
-            x2, y2 - radius,
-            x2, y2,
-            x2 - radius, y2,
-            x1 + radius, y2,
-            x1, y2,
-            x1, y2 - radius,
-            x1, y1 + radius,
-            x1, y1,
-        ]
-        return self.canvas.create_polygon(points, smooth=True, **kwargs)
-    
     def _convert_canvas_to_text(self):
         """將畫布節點轉換為文字指令（支援標記容器）"""
         if not self.canvas_nodes:
@@ -3011,6 +2985,12 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
     
 
     def _open_image_gallery(self):
+        gallery = getattr(self, "_gallery_window", None)
+        if gallery is not None and gallery.winfo_exists():
+            gallery.deiconify()
+            gallery.lift()
+            gallery.focus_set()
+            return
         self._gallery_window = ImageGalleryViewer(self, self)
 
     def _show_command_reference(self):
@@ -3272,9 +3252,8 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
     
     def _refresh_script_list(self):
         """重新整理腳本下拉選單內容"""
-        script_dir = os.path.join(os.getcwd(), "scripts")
-        if not os.path.exists(script_dir):
-            os.makedirs(script_dir)
+        script_dir = self._get_script_dir()
+        os.makedirs(script_dir, exist_ok=True)
         
         # 獲取所有腳本（去除副檔名）
         scripts = [f for f in os.listdir(script_dir) if f.endswith('.json')]
@@ -3293,17 +3272,17 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             self._show_create_script_dialog()
         else:
             # 載入選中的腳本
-            script_dir = os.path.join(os.getcwd(), "scripts")
-            self.script_path = os.path.join(script_dir, selected + ".json")
+            script_path = os.path.join(self._get_script_dir(), selected + ".json")
             
             # 載入前檢查檔案是否存在且有效
-            if os.path.exists(self.script_path):
+            if os.path.exists(script_path):
                 try:
-                    with open(self.script_path, 'r', encoding='utf-8') as f:
+                    with open(script_path, 'r', encoding='utf-8') as f:
                         test_data = json.load(f)
                     # 檢查是否為有效的腳本格式
                     if isinstance(test_data, dict) and ("events" in test_data or "settings" in test_data):
-                        self._load_script()
+                        self.script_path = script_path
+                        self._load_script(test_data)
                     else:
                         self._show_message("錯誤", f"腳本格式不正確：{selected}", "error")
                 except Exception as e:
@@ -3364,7 +3343,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             self._show_message("錯誤", "檔名包含非法字元", "error")
             return
         
-        script_dir = os.path.join(os.getcwd(), "scripts")
+        script_dir = self._get_script_dir()
         script_path = os.path.join(script_dir, custom_name + ".json")
         
         # 檢查檔案是否已存在
@@ -3387,7 +3366,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             }
             empty_script = {"events": [], "settings": new_settings.copy()}
             
-            with open(script_path, 'w', encoding='utf-8') as f:
+            with open(script_path, 'x', encoding='utf-8') as f:
                 json.dump(empty_script, f, ensure_ascii=False, indent=2)
             
             # 設定為當前腳本
@@ -3411,7 +3390,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
         except Exception as e:
             self._show_message("錯誤", f"建立腳本失敗:\n{e}", "error")
     
-    def _load_script(self):
+    def _load_script(self, data=None):
         """載入腳本並轉換為文字指令"""
         self._remove_trajectory_markers()
         if not self.script_path or not os.path.exists(self.script_path):
@@ -3437,8 +3416,9 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
                 should_filter = response
             
             # 載入 JSON
-            with open(self.script_path, 'r', encoding='utf-8') as f:
-                data = json.load(f)
+            if data is None:
+                with open(self.script_path, 'r', encoding='utf-8') as f:
+                    data = json.load(f)
                 
             # === 檢查是否為群組播放組合 ===
             if data.get("is_group", False):
@@ -3936,6 +3916,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
                 return
             self._save_grid_to_text()
         
+        temp_path = None
         try:
             # 獲取編輯器內容
             text_content = self.text_editor.get("1.0", "end-1c")
@@ -3961,7 +3942,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
                 return
             
             # 轉換為JSON（使用展開後的內容）
-            json_data = self._text_to_json(expanded_content)
+            json_data = self._text_to_json(expanded_content, strict=True)
             
             # 二次檢查：確保轉換後的events不為空
             if not json_data.get("events") or len(json_data.get("events", [])) == 0:
@@ -4003,8 +3984,11 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
                     pass  # 備份失敗不影響儲存流程
             
             # 使用臨時檔案儲存（防止寫入失敗損毀原檔案）
-            temp_path = self.script_path + ".tmp"
-            with open(temp_path, 'w', encoding='utf-8') as f:
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", suffix=".tmp",
+                dir=os.path.dirname(os.path.abspath(self.script_path)), delete=False,
+            ) as f:
+                temp_path = f.name
                 json.dump(json_data, f, indent=2, ensure_ascii=False)
                 f.flush()
                 os.fsync(f.fileno())
@@ -4022,6 +4006,7 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             
             # 驗證成功後才替換原檔案
             os.replace(temp_path, self.script_path)
+            temp_path = None
 
             reference_issues = self.image_reference_index.diagnose(
                 event.get("image") for event in json_data.get("events", [])
@@ -4043,23 +4028,15 @@ class TextCommandEditor(EditorParserMixin, EditorFlowchartMixin, tk.Toplevel):
             # 解析/驗證錯誤
             self._show_message("錯誤", f"儲存驗證失敗:\n{ve}", "error")
             self._update_status(f"錯誤: 驗證失敗: {ve}", "error")
-            # 清理臨時檔案
-            temp_path = self.script_path + ".tmp"
-            if os.path.exists(temp_path):
-                try:
-                    os.remove(temp_path)
-                except:
-                    pass
         except Exception as e:
             # 其他錯誤
             self._show_message("錯誤", f"儲存腳本失敗:\n{e}", "error")
             self._update_status(f"錯誤: 儲存失敗: {e}", "error")
-            # 清理臨時檔案
-            temp_path = self.script_path + ".tmp"
-            if os.path.exists(temp_path):
+        finally:
+            if temp_path is not None:
                 try:
                     os.remove(temp_path)
-                except:
+                except OSError:
                     pass
     
     # ==================== 內嵌自訂模組功能 ====================
@@ -8681,16 +8658,7 @@ class ImageGalleryViewer(tk.Toplevel):
                 pass
 
     def _scan_gallery(self):
-        self.db.sync_directory(self.images_root)
-        folders = {folder for folder in self.db.get_folders() if folder}
-        for root, dirs, _ in os.walk(self.images_root):
-            dirs[:] = [directory for directory in dirs if not directory.startswith(".")]
-            for directory in dirs:
-                path = os.path.join(root, directory)
-                folder = os.path.relpath(path, self.images_root).replace("\\", "/")
-                if folder:
-                    folders.add(folder)
-        return sorted(folders, key=str.casefold)
+        return self.db.sync_directory(self.images_root)
 
     def _finish_initial_load(self):
         if not self.winfo_exists():
@@ -9200,7 +9168,7 @@ class ImageGalleryViewer(tk.Toplevel):
         self._thumbnail_pending_paths.clear()
         self._clear_gallery_cards()
             
-        folder = self.current_folder if self.current_folder is not None else None
+        folder = self.current_folder or None
         keyword = self.search_var.get().lower()
         
         self._gallery_files = self.db.search_images(

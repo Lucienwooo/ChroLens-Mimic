@@ -7,7 +7,7 @@ from urllib.parse import unquote, quote
 from utils.image_paths import normalize_image_reference
 
 class EditorParserMixin:
-    def _text_to_json(self, text: str) -> Dict:
+    def _text_to_json(self, text: str, *, strict: bool = False) -> Dict:
         try:
             from parser.command_lang import translate_script_line_to_canonical
             text = "\n".join([translate_script_line_to_canonical(line) for line in text.splitlines()])
@@ -483,6 +483,8 @@ class EditorParserMixin:
                                 running_time += delay_s + parsed_delay
                 
                 except Exception as e:
+                    if strict:
+                        raise ValueError(f"第 {line_number + 1} 行：{line}\n{e}") from e
                     print(f"解析行失敗: {line}\n錯誤: {e}")
                     i += 1
                     continue

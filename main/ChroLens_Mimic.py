@@ -9,7 +9,7 @@
 # 該檔案包含所有開發規範、流程說明、版本管理規則和重要備註
 # ═══════════════════════════════════════════════════════════════════════════
 
-VERSION = "2.9.0"
+VERSION = "2.9.1"
 
 import ttkbootstrap as tb
 from ttkbootstrap.constants import *
@@ -417,21 +417,6 @@ def show_error_window(window_name):
         '錯誤',
         0x10  # MB_ICONERROR
     )
-
-def client_to_screen(hwnd, rel_x, rel_y, window_name=""):
-    try:
-        left, top, right, bottom = win32gui.GetWindowRect(hwnd)
-        abs_x = left + rel_x
-        abs_y = top + rel_y
-        return abs_x, abs_y
-    except pywintypes.error:
-        ctypes.windll.user32.MessageBoxW(
-            0,
-            f'找不到 "{window_name}" 視窗，請重試',
-            '錯誤',
-            0x10  # MB_ICONERROR
-        )
-        raise
 
 # ====== 滑鼠控制函式放在這裡 ======
 def move_mouse_abs(x, y):
@@ -1547,10 +1532,13 @@ class RecorderApp(tb.Window):
         self.stop_condition_group.pack_propagate(False)
         self.bottom_blank_group = create_blank_group(frm_bottom, 0, 6, place_managed=True)
 
-        def align_save_group(event=None):
+        alignment_pending = False
+
+        def align_save_group():
+            nonlocal alignment_pending
+            alignment_pending = False
             if not self.save_script_group.winfo_exists():
                 return
-            self.update_idletasks()
             bottom_padding = self.tk.splitlist(frm_bottom.cget("padding"))
             left_padding = self.winfo_pixels(bottom_padding[0])
             right_padding = self.winfo_pixels(bottom_padding[2]) if len(bottom_padding) >= 4 else left_padding
@@ -1620,11 +1608,15 @@ class RecorderApp(tb.Window):
                 height=action_control_height,
             )
 
+        def schedule_alignment(event=None):
+            nonlocal alignment_pending
+            if not alignment_pending:
+                alignment_pending = True
+                self.after_idle(align_save_group)
+
         for layout_widget in (self, frm_top, frm_bottom):
-            layout_widget.bind(
-                "<Configure>", lambda event: self.after_idle(align_save_group), add="+"
-            )
-        self.after_idle(align_save_group)
+            layout_widget.bind("<Configure>", schedule_alignment, add="+")
+        schedule_alignment()
 
         # ====== 時間輸入驗證 ======
         def validate_time_input(P):
@@ -7706,6 +7698,14 @@ class RecorderApp(tb.Window):
     def open_visual_editor(self):
         """開啟腳本編輯器"""
         try:
+            editor = getattr(self, 'visual_editor_window', None)
+            if editor is not None and editor.winfo_exists():
+                editor.deiconify()
+                editor.focus_force()
+                editor.lift()
+                self.log("[資訊] 編輯器已開啟,切換至視窗")
+                return
+
             editor_class = _load_visual_script_editor()
             
             # 獲取當前選中的腳本
@@ -7717,18 +7717,9 @@ class RecorderApp(tb.Window):
                     self.log(f"[警告] 找不到腳本檔案: {current_script}.json")
                     script_path = None
             
-            # 檢查是否已經有編輯器視窗開啟
-            if hasattr(self, 'visual_editor_window') and self.visual_editor_window and self.visual_editor_window.winfo_exists():
-                # 如果已存在，將焦點切到該視窗
-                self.visual_editor_window.focus_force()
-                self.visual_editor_window.lift()
-                self.log("[資訊] 編輯器已開啟,切換至視窗")
-            else:
-                # 建立新視窗並儲存引用
-                self.visual_editor_window = editor_class(self, script_path)
-                self.log("[資訊] 已開啟腳本編輯器")
-                #  延遲確保編輯器視窗在最上層（避免主視窗遮住編輯器）
-                self.after(100, self._ensure_editor_on_top)
+            self.visual_editor_window = editor_class(self, script_path)
+            self.log("[資訊] 已開啟腳本編輯器")
+            self.after(100, self._ensure_editor_on_top)
         except Exception as e:
             self.log(f"[錯誤] 無法開啟編輯器：{e}")
             error_detail = traceback.format_exc()

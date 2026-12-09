@@ -8,7 +8,7 @@ Windows の操作を記録し、編集して、繰り返し実行できます。
 
 [English](README.md) · [繁體中文](README.zh-TW.md) · **日本語**
 
-![記録ボタンと再生キューを表示した ChroLens Mimic のメインウィンドウ](pic/clm2.8.3.png)
+![ChroLens Mimic 2.9.1 の日本語メインウィンドウ](pic/clm2.9.1-ja.png)
 
 ## はじめに
 

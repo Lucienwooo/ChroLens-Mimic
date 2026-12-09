@@ -8,7 +8,7 @@ Record, edit, and replay Windows workflows with mouse and keyboard macros, image
 
 **English** · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md)
 
-![ChroLens Mimic desktop workspace with recording controls and a playback queue](pic/clm2.8.3.png)
+![ChroLens Mimic 2.9.1 main window in English](pic/clm2.9.1-en.png)
 
 ## Quick start
 

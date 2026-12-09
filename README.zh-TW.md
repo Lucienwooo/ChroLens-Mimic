@@ -8,7 +8,7 @@
 
 [English](README.md) · **繁體中文** · [日本語](README.ja.md)
 
-![ChroLens Mimic 的桌面工作區，顯示錄製按鈕與播放佇列](pic/clm2.8.3.png)
+![ChroLens Mimic 2.9.1 繁體中文主視窗](pic/clm2.9.1-zh-tw.png)
 
 ## 快速上手
 

@@ -37,6 +37,16 @@ Try it with a repeatable desktop task. For example, record a few steps in a test
 
 If Mimic saves you time, [star the repository](https://github.com/Lucienwooo/ChroLens-Mimic) or [support development on Ko-fi](https://ko-fi.com/B0B51FBVA8).
 
+## Star History
+
+<a href="https://www.star-history.com/#Lucienwooo/ChroLens-Mimic&amp;Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=lucienwooo%2Fchrolens-mimic&amp;type=Date&amp;theme=dark">
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=lucienwooo%2Fchrolens-mimic&amp;type=Date">
+    <img alt="GitHub star history for ChroLens Mimic" src="https://api.star-history.com/svg?repos=lucienwooo%2Fchrolens-mimic&amp;type=Date">
+  </picture>
+</a>
+
 ## License
 
 See [LICENSE](LICENSE) for the repository's license terms.

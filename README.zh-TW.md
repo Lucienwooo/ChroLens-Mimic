@@ -37,6 +37,16 @@
 
 如果 Mimic 幫你省下時間，歡迎到 [GitHub 按 Star](https://github.com/Lucienwooo/ChroLens-Mimic)，也可以在 [Ko-fi 支持開發](https://ko-fi.com/B0B51FBVA8)。
 
+## GitHub 星數走勢
+
+<a href="https://www.star-history.com/#Lucienwooo/ChroLens-Mimic&amp;Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=lucienwooo%2Fchrolens-mimic&amp;type=Date&amp;theme=dark">
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=lucienwooo%2Fchrolens-mimic&amp;type=Date">
+    <img alt="ChroLens Mimic 的 GitHub 星數走勢圖" src="https://api.star-history.com/svg?repos=lucienwooo%2Fchrolens-mimic&amp;type=Date">
+  </picture>
+</a>
+
 ## 授權
 
 授權條款請見 [LICENSE](LICENSE)。

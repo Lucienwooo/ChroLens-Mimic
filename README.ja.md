@@ -37,6 +37,16 @@ Windows の操作を記録し、編集して、繰り返し実行できます。
 
 役に立ったら、[GitHub で Star を付ける](https://github.com/Lucienwooo/ChroLens-Mimic)か、[Ko-fi で開発を支援](https://ko-fi.com/B0B51FBVA8)していただけるとうれしいです。
 
+## GitHub スター数の推移
+
+<a href="https://www.star-history.com/#Lucienwooo/ChroLens-Mimic&amp;Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=lucienwooo%2Fchrolens-mimic&amp;type=Date&amp;theme=dark">
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=lucienwooo%2Fchrolens-mimic&amp;type=Date">
+    <img alt="ChroLens Mimic の GitHub スター数の推移を示すグラフ" src="https://api.star-history.com/svg?repos=lucienwooo%2Fchrolens-mimic&amp;type=Date">
+  </picture>
+</a>
+
 ## ライセンス
 
 利用条件は [LICENSE](LICENSE) をご覧ください。

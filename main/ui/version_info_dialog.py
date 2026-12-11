@@ -14,6 +14,8 @@ from tkinter import messagebox, scrolledtext
 import threading
 import os
 import sys
+import time
+from ui.window_layout import allow_toolbar_wrap, fit_window_to_work_area
 
 try:
     from utils.utils import apply_mimic_window_style, get_icon_path, set_window_icon, MIMIC_COLORS
@@ -42,6 +44,8 @@ class VersionInfoDialog(tb.Toplevel):
             on_update_callback: 更新完成後的回調函數
         """
         super().__init__(parent)
+        from utils.lang import ui_text
+        self._ui = lambda text: ui_text(text, getattr(parent, "actual_language", "繁體中文"))
         apply_mimic_window_style(self, parent)
         
         self.parent = parent
@@ -49,19 +53,12 @@ class VersionInfoDialog(tb.Toplevel):
         self.current_version = current_version
         self.on_update_callback = on_update_callback
         
-        self.title("版本資訊 - ChroLens_Mimic")
-        self.minsize(600, 680)
+        self.title(self._ui("版本資訊 - ChroLens_Mimic"))
         self.resizable(True, True)
-        self.minsize(550, 650)
+        fit_window_to_work_area(self, preferred=(600, 680), minimum=(460, 430), owner=parent)
         
         # 設定圖示
         set_window_icon(self)
-        
-        # 置中顯示
-        self.update_idletasks()
-        x = (self.winfo_screenwidth() // 2) - (self.winfo_width() // 2)
-        y = (self.winfo_screenheight() // 2) - (self.winfo_height() // 2)
-        self.geometry(f"+{x}+{y}")
         
         # 設定為模態對話視窗
         self.transient(parent)
@@ -111,7 +108,7 @@ class VersionInfoDialog(tb.Toplevel):
             pady=5,
         )
         info_frame.pack(fill=X, pady=(0, 7))
-        tb.Label(info_frame, text="版本資訊", font=("Microsoft JhengHei", 10, "bold")).pack(anchor=W, pady=(0, 1))
+        tb.Label(info_frame, text=self._ui("版本資訊"), font=("Microsoft JhengHei", 10, "bold")).pack(anchor=W, pady=(0, 1))
         
         # 當前版本
         current_version_frame = tb.Frame(info_frame)
@@ -119,7 +116,7 @@ class VersionInfoDialog(tb.Toplevel):
         
         tb.Label(
             current_version_frame,
-            text="目前版本：",
+            text=self._ui("目前版本："),
             font=("Microsoft JhengHei", 10),
             width=12,
             anchor=W
@@ -138,7 +135,7 @@ class VersionInfoDialog(tb.Toplevel):
         
         tb.Label(
             latest_version_frame,
-            text="最新版本：",
+            text=self._ui("最新版本："),
             font=("Microsoft JhengHei", 10),
             width=12,
             anchor=W
@@ -146,7 +143,7 @@ class VersionInfoDialog(tb.Toplevel):
         
         self.latest_version_label = tb.Label(
             latest_version_frame,
-            text="檢查中...",
+            text=self._ui("檢查中..."),
             font=("Microsoft JhengHei", 10),
             bootstyle="secondary"
         )
@@ -158,7 +155,7 @@ class VersionInfoDialog(tb.Toplevel):
         
         tb.Label(
             status_frame,
-            text="更新狀態：",
+            text=self._ui("更新狀態："),
             font=("Microsoft JhengHei", 10),
             width=12,
             anchor=W
@@ -166,7 +163,7 @@ class VersionInfoDialog(tb.Toplevel):
         
         self.update_status_label = tb.Label(
             status_frame,
-            text="正在檢查更新...",
+            text=self._ui("正在檢查更新..."),
             font=("Microsoft JhengHei", 10),
             bootstyle="secondary"
         )
@@ -183,7 +180,7 @@ class VersionInfoDialog(tb.Toplevel):
             pady=5,
         )
         update_notes_frame.pack(fill=BOTH, expand=YES, pady=(0, 7))
-        tb.Label(update_notes_frame, text="更新說明", font=("Microsoft JhengHei", 10, "bold")).pack(anchor=W, pady=(0, 3))
+        tb.Label(update_notes_frame, text=self._ui("更新說明"), font=("Microsoft JhengHei", 10, "bold")).pack(anchor=W, pady=(0, 3))
         
         # 更新說明文字框
         self.update_notes_text = scrolledtext.ScrolledText(
@@ -201,7 +198,7 @@ class VersionInfoDialog(tb.Toplevel):
             highlightcolor="#777d85",
         )
         self.update_notes_text.pack(fill=BOTH, expand=YES)
-        self.update_notes_text.insert("1.0", "檢查中...")
+        self.update_notes_text.insert("1.0", self._ui("檢查中..."))
         self.update_notes_text.config(state=tk.DISABLED)
         
         # ========== 進度區域（初始隱藏）==========
@@ -214,12 +211,12 @@ class VersionInfoDialog(tb.Toplevel):
             padx=9,
             pady=5,
         )
-        tb.Label(self.progress_frame, text="更新進度", font=("Microsoft JhengHei", 10, "bold")).pack(anchor=W, pady=(0, 3))
+        tb.Label(self.progress_frame, text=self._ui("更新進度"), font=("Microsoft JhengHei", 10, "bold")).pack(anchor=W, pady=(0, 3))
         # 不要立即 pack，等需要時再顯示
         
         self.progress_label = tb.Label(
             self.progress_frame,
-            text="準備下載...",
+            text=self._ui("準備下載..."),
             font=("Microsoft JhengHei", 10)
         )
         self.progress_label.pack(pady=(0, 5))
@@ -247,9 +244,8 @@ class VersionInfoDialog(tb.Toplevel):
         # 更新按鈕（初始禁用）
         self.update_btn = tb.Button(
             button_frame,
-            text="立即更新",
+            text=self._ui("立即更新"),
             bootstyle="success-outline",
-            width=15,
             command=self._start_update,
             state=DISABLED
         )
@@ -258,7 +254,7 @@ class VersionInfoDialog(tb.Toplevel):
         # GitHub 查看按鈕
         github_btn = tb.Button(
             button_frame,
-            text="在 GitHub 查看圖文更新",
+            text=self._ui("在 GitHub 查看圖文更新"),
             bootstyle="info-outline",
             command=self._open_github_release
         )
@@ -267,9 +263,8 @@ class VersionInfoDialog(tb.Toplevel):
         # 關閉按鈕
         close_btn = tb.Button(
             button_frame,
-            text="關閉",
+            text=self._ui("關閉"),
             bootstyle="secondary-outline",
-            width=15,
             command=self.destroy
         )
         close_btn.pack(side=RIGHT, padx=5)
@@ -282,12 +277,13 @@ class VersionInfoDialog(tb.Toplevel):
         self.auto_check_var = tk.BooleanVar(value=auto_check_val)
         self.auto_check_cb = tb.Checkbutton(
             button_frame,
-            text="偵測到更新資訊時，彈出提示視窗",
+            text=self._ui("偵測到更新資訊時，彈出提示視窗"),
             variable=self.auto_check_var,
             bootstyle="round-toggle",
             command=self._on_auto_check_toggle
         )
         self.auto_check_cb.pack(side=RIGHT, padx=10)
+        allow_toolbar_wrap(button_frame)
     
     def _load_content(self):
         """載入內容（在背景執行緒中）"""
@@ -297,8 +293,8 @@ class VersionInfoDialog(tb.Toplevel):
         """執行更新流程"""
         try:
             # 1. 下載更新 (0-40%)
-            self.after(0, lambda: self.progress_label.config(text="階段 1/3: 下載更新檔案"))
-            self.after(0, lambda: self.progress_detail_label.config(text="正在連接伺服器..."))
+            self.after(0, lambda: self.progress_label.config(text=self._ui("階段 1/3: 下載更新檔案")))
+            self.after(0, lambda: self.progress_detail_label.config(text=self._ui("正在連接伺服器...")))
             
             progress_state = {'time': time.monotonic(), 'downloaded': 0}
             progress_lock = threading.Lock()
@@ -340,13 +336,12 @@ class VersionInfoDialog(tb.Toplevel):
             
             # 2. 解壓縮 (40-70%)
             self.after(0, lambda: self.progress_bar.config(value=40))
-            self.after(0, lambda: self.progress_label.config(text="階段 2/3: 解壓縮檔案"))
-            self.after(0, lambda: self.progress_detail_label.config(text="正在解壓縮更新檔案..."))
+            self.after(0, lambda: self.progress_label.config(text=self._ui("階段 2/3: 解壓縮檔案")))
+            self.after(0, lambda: self.progress_detail_label.config(text=self._ui("正在解壓縮更新檔案...")))
             
             # 模擬解壓縮進度
             for i in range(40, 70, 5):
                 self.after(0, lambda p=i: self.progress_bar.config(value=p))
-                import time
                 time.sleep(0.1)
             
             extract_dir = self.version_manager.extract_update(zip_path)
@@ -357,15 +352,15 @@ class VersionInfoDialog(tb.Toplevel):
             self.after(0, lambda: self.progress_bar.config(value=70))
             
             # 3. 應用更新 (70-100%)
-            self.after(0, lambda: self.progress_label.config(text="階段 3/3: 安裝更新"))
-            self.after(0, lambda: self.progress_detail_label.config(text="正在準備更新檔案..."))
+            self.after(0, lambda: self.progress_label.config(text=self._ui("階段 3/3: 安裝更新")))
+            self.after(0, lambda: self.progress_detail_label.config(text=self._ui("正在準備更新檔案...")))
             self.after(0, lambda: self.progress_bar.config(value=80))
             
             success = self.version_manager.apply_update(extract_dir, restart_after=True)
             
             if success:
                 self.after(0, lambda: self.progress_bar.config(value=100))
-                self.after(0, lambda: self.progress_detail_label.config(text="更新完成!"))
+                self.after(0, lambda: self.progress_detail_label.config(text=self._ui("更新完成!")))
                 self.after(0, self._show_success)
             else:
                 raise Exception("應用更新失敗")
@@ -377,8 +372,8 @@ class VersionInfoDialog(tb.Toplevel):
         """顯示更新成功"""
         # 確保進度條顯示 100%
         self.progress_bar.config(value=100)
-        self.progress_label.config(text="✓ 更新完成!")
-        self.progress_detail_label.config(text="所有檔案已準備就緒，正在重啟...")
+        self.progress_label.config(text="✓ " + self._ui("更新完成!"))
+        self.progress_detail_label.config(text=self._ui("所有檔案已準備就緒，正在重啟..."))
         
         # 由於_start_update中已經確認過會自動重啟，這裡直接執行重啟回調即可
         if self.on_update_callback:
@@ -396,7 +391,7 @@ class VersionInfoDialog(tb.Toplevel):
         
         # 重置進度條為紅色
         self.progress_bar.config(bootstyle="danger")
-        self.progress_label.config(text="✗ 更新失敗")
+        self.progress_label.config(text="✗ " + self._ui("更新失敗"))
         self.progress_detail_label.config(text=f"錯誤: {error_msg}")
         
         # 重新啟用更新按鈕
@@ -421,7 +416,7 @@ class VersionInfoDialog(tb.Toplevel):
             # 有新版本
             latest_version = update_info['version']
             self.latest_version_label.config(text=f"v{latest_version}", bootstyle="success")
-            self.update_status_label.config(text="有新版本可用！", bootstyle="success")
+            self.update_status_label.config(text=self._ui("有新版本可用！"), bootstyle="success")
             self.update_btn.config(state=NORMAL)
             self.update_info = update_info
             
@@ -434,7 +429,7 @@ class VersionInfoDialog(tb.Toplevel):
         else:
             # 已是最新版本
             self.latest_version_label.config(text=f"v{self.current_version}", bootstyle="info")
-            self.update_status_label.config(text="目前已是最新版本", bootstyle="info")
+            self.update_status_label.config(text=self._ui("目前已是最新版本"), bootstyle="info")
             self.update_btn.config(state=DISABLED)
             self.update_info = None
             
@@ -499,9 +494,8 @@ class VersionInfoDialog(tb.Toplevel):
         
         # 重置進度條
         self.progress_bar.config(value=0, mode='determinate')
-        self.progress_label.config(text="準備下載...")
+        self.progress_label.config(text=self._ui("準備下載..."))
         self.progress_detail_label.config(text="")
         
         # 在背景執行緒中執行更新
         threading.Thread(target=self._perform_update, daemon=True).start()
-

@@ -8,18 +8,25 @@ import cv2
 import numpy as np
 import time
 import os
+import threading
 
 # 嘗試匯入 OCR 庫
 import importlib.util
 
 # 延遲載入 (Lazy Loading) 機制：只檢查是否安裝，不直接載入
 OCR_ENGINE_TYPE = None
-if importlib.util.find_spec("cnocr") is not None:
+if importlib.util.find_spec("rapidocr") is not None:
+    OCR_ENGINE_TYPE = 'rapidocr'
+elif importlib.util.find_spec("cnocr") is not None:
     OCR_ENGINE_TYPE = 'cnocr'
 elif importlib.util.find_spec("ddddocr") is not None:
     OCR_ENGINE_TYPE = 'ddddocr'
 elif importlib.util.find_spec("pytesseract") is not None:
     OCR_ENGINE_TYPE = 'pytesseract'
+
+
+_ENGINE_CACHE = {}
+_ENGINE_LOCK = threading.Lock()
 
 
 class OCRTrigger:
@@ -34,33 +41,60 @@ class OCRTrigger:
         self._init_engine()
 
     def _init_engine(self):
-        if self.engine_type == 'cnocr':
+        """取得程序共用 OCR 引擎，避免每個指令重複載入模型。"""
+        try:
+            self.ocr_instance = self._get_cached_engine(self.engine_type)
+            return
+        except Exception as e:
+            self.logger(f"[OCR] {self.engine_type} 初始化失敗: {e}")
+
+        if self.engine_type == 'rapidocr':
+            self.engine_type = 'cnocr' if importlib.util.find_spec("cnocr") else 'ddddocr'
+            self._init_engine()
+        elif self.engine_type == 'cnocr':
             try:
-                from cnocr import CnOcr
-                self.ocr_instance = CnOcr()
+                self.ocr_instance = self._get_cached_engine('cnocr')
             except Exception as e:
                 self.logger(f"[OCR] cnocr 初始化失敗: {e}")
                 try:
-                    import ddddocr
                     self.engine_type = 'ddddocr'
-                    self.ocr_instance = ddddocr.DdddOcr(show_ad=False)
+                    self.ocr_instance = self._get_cached_engine('ddddocr')
                 except Exception:
                     try:
-                        import pytesseract
                         self.engine_type = 'pytesseract'
+                        self.ocr_instance = self._get_cached_engine('pytesseract')
                     except Exception:
                         self.engine_type = None
         elif self.engine_type == 'ddddocr':
             try:
-                import ddddocr
-                # 關閉 ddddocr 的日誌輸出，保持介面整潔
-                self.ocr_instance = ddddocr.DdddOcr(show_ad=False)
+                self.ocr_instance = self._get_cached_engine('ddddocr')
             except Exception as e:
                 self.logger(f"[OCR] ddddocr 初始化失敗: {e}")
                 self.engine_type = None
-        elif self.engine_type == 'pytesseract':
-            # pytesseract 不需要初始化實例，但需要確保 Tesseract 已安裝
-            pass
+
+    @staticmethod
+    def _get_cached_engine(engine_type):
+        if not engine_type:
+            raise RuntimeError("找不到可用 OCR 後端")
+        with _ENGINE_LOCK:
+            if engine_type in _ENGINE_CACHE:
+                return _ENGINE_CACHE[engine_type]
+            if engine_type == 'rapidocr':
+                from rapidocr import RapidOCR
+                instance = RapidOCR()
+            elif engine_type == 'cnocr':
+                from cnocr import CnOcr
+                instance = CnOcr()
+            elif engine_type == 'ddddocr':
+                import ddddocr
+                instance = ddddocr.DdddOcr(show_ad=False)
+            elif engine_type in ('pytesseract', 'tesseract'):
+                import pytesseract
+                instance = pytesseract
+            else:
+                raise ValueError(f"不支援的 OCR 後端: {engine_type}")
+            _ENGINE_CACHE[engine_type] = instance
+            return instance
 
     def is_available(self):
         return self.engine_type is not None
@@ -98,6 +132,18 @@ class OCRTrigger:
             return cv2.cvtColor(img, cv2.COLOR_BGRA2GRAY)
         return cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
 
+    def _text_variants(self, img):
+        """建立小量且互補的文字影像，提升小字、低對比 UI 文字的成功率。"""
+        bgr = self._ensure_bgr(img)
+        gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+        enlarged = cv2.resize(gray, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+        enhanced = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(enlarged)
+        return (bgr, gray, enhanced)
+
+    @staticmethod
+    def _clean_text(text):
+        return (text or '').replace('|V', '').replace('|v', '').replace('|', '').strip()
+
     def recognize(self, img, is_captcha=True):
         """
         辨識圖片中的文字
@@ -111,6 +157,13 @@ class OCRTrigger:
             # 1. 影像預處理 - 確保為 BGR numpy 陣列
             img = self._ensure_bgr(img)
 
+            if self.engine_type == 'rapidocr':
+                if is_captcha:
+                    result = self.ocr_instance(img, use_det=False, use_cls=False, use_rec=True)
+                else:
+                    result = self.ocr_instance(img, use_det=True, use_cls=True, use_rec=True)
+                return self._clean_text(' '.join(getattr(result, 'txts', None) or ()))
+
             # 如果是驗證碼且可用 ddddocr，執行多策略辨識
             if is_captcha:
                 dddd_inst = None
@@ -119,8 +172,7 @@ class OCRTrigger:
                 else:
                     try:
                         if not hasattr(self, '_dddd_fallback_instance') or self._dddd_fallback_instance is None:
-                            import ddddocr
-                            self._dddd_fallback_instance = ddddocr.DdddOcr(show_ad=False)
+                            self._dddd_fallback_instance = self._get_cached_engine('ddddocr')
                         dddd_inst = self._dddd_fallback_instance
                     except:
                         pass
@@ -162,21 +214,14 @@ class OCRTrigger:
 
             # 2. 執行辨識
             if self.engine_type == 'cnocr':
-                # cnocr 支援 numpy 陣列，直接使用單行辨識
-                res = self.ocr_instance.ocr_for_single_line(img)
-                text = res.get('text', '').strip() if res else ''
-                
-                # 如果結果為空或可信度低，嘗試在灰度圖上辨識
-                if not text or res.get('score', 0) < 0.2:
-                    gray_img = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-                    res_gray = self.ocr_instance.ocr_for_single_line(gray_img)
-                    if res_gray and res_gray.get('score', 0) > res.get('score', 0):
-                        text = res_gray.get('text', '').strip()
-                        
-                # 預處理中英文按鈕文字中的常見邊緣符號或括號噪點
-                text = text.replace('|V', '').replace('|v', '').replace('|', '')
-                text = text.replace('（', '').replace('）', '').replace('(', '').replace(')', '')
-                return text.strip()
+                best_text, best_score = '', -1.0
+                for variant in self._text_variants(img):
+                    res = self.ocr_instance.ocr_for_single_line(variant) or {}
+                    score = float(res.get('score', 0) or 0)
+                    text = res.get('text', '').strip()
+                    if text and score >= best_score:
+                        best_text, best_score = text, score
+                return self._clean_text(best_text)
 
             elif self.engine_type == 'ddddocr':
                 _, img_encoded = cv2.imencode(".png", processed)
@@ -184,9 +229,8 @@ class OCRTrigger:
                 return result.strip()
             
             elif self.engine_type == 'pytesseract':
-                import pytesseract
                 config = '--psm 7' if is_captcha else '--psm 3'
-                result = pytesseract.image_to_string(processed, config=config, lang='eng+chi_sim+chi_tra')
+                result = self.ocr_instance.image_to_string(processed, config=config, lang='eng+chi_sim+chi_tra')
                 return result.strip()
                 
         except Exception as e:
@@ -206,7 +250,26 @@ class OCRTrigger:
             return None
 
         try:
-            if self.engine_type == 'cnocr':
+            if self.engine_type == 'rapidocr':
+                result = self.ocr_instance(self._ensure_bgr(snapshot), use_det=True, use_cls=True, use_rec=True)
+                boxes = getattr(result, 'boxes', None)
+                texts = getattr(result, 'txts', ())
+                if boxes is None:
+                    return None
+                for box, text in zip(boxes, texts):
+                    text = self._clean_text(text)
+                    is_match = text == target_text if match_mode == "exact" else target_text in text
+                    if not is_match:
+                        continue
+                    points = np.asarray(box)
+                    res_x = int(points[:, 0].mean())
+                    res_y = int(points[:, 1].mean())
+                    if region:
+                        res_x += region[0]
+                        res_y += region[1]
+                    return (res_x, res_y)
+
+            elif self.engine_type == 'cnocr':
                 res_list = self.ocr_instance.ocr(snapshot)
                 for item in res_list:
                     text = item.get('text', '').strip()
@@ -275,6 +338,8 @@ class OCRTrigger:
                 # ddddocr 偵測模式：獲取所有文字區塊的座標
                 # 注意：ddddocr 需建立一個帶 det=True 的實例來進行偵測
                 try:
+                    import ddddocr
+
                     if not hasattr(self, '_det_instance'):
                         self._det_instance = ddddocr.DdddOcr(det=True, show_ad=False)
                     

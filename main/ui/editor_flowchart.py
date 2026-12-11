@@ -1,8 +1,6 @@
-﻿import tkinter as tk
-import math
-import os
 import re
-from PIL import Image, ImageTk
+
+from ui.font_utils import font_tuple
 
 class EditorFlowchartMixin:
     def _parse_and_draw_workflow(self, text_content):
@@ -540,7 +538,7 @@ class EditorFlowchartMixin:
             radius=border_radius,
             fill="#2d2d30",
             outline=border_color,
-            width=2,
+            width=1,
             tags=("node", "card_bg", node_tag)
         )
         
@@ -576,7 +574,7 @@ class EditorFlowchartMixin:
             text_x, text_y,
             text=display_title,
             fill="white",
-            font=font_tuple(10, "bold"),
+            font=font_tuple(9, "bold"),
             anchor="w",  # 左對齊
             tags=("node", "title_text", node_tag)
         )
@@ -616,7 +614,7 @@ class EditorFlowchartMixin:
             x + port_radius, icon_y + port_radius,
             fill="#1e1e1e",
             outline=border_color,
-            width=2,
+            width=1,
             tags=("node", "input_port", node_tag)
         )
         
@@ -626,7 +624,7 @@ class EditorFlowchartMixin:
             x + node_width + port_radius, icon_y + port_radius,
             fill="#1e1e1e",
             outline=border_color,
-            width=2,
+            width=1,
             tags=("node", "output_port", node_tag)
         )
         
@@ -638,7 +636,7 @@ class EditorFlowchartMixin:
                 x + node_width + port_radius, icon_y + 15 + port_radius,
                 fill="#1e1e1e",
                 outline="#F44336",  # 紅色表示失敗分支
-                width=2,
+                width=1,
                 tags=("node", "output_port_2", node_tag)
             )
         
@@ -897,7 +895,7 @@ class EditorFlowchartMixin:
             radius=8,
             fill="#2d2d30",
             outline="#00bcd4",  # 青色邊框
-            width=2,
+            width=1,
             tags=("marker_container",)
         )
         
@@ -937,7 +935,7 @@ class EditorFlowchartMixin:
             y + header_height // 2,
             text=marker_name,
             fill="#4ec9b0",
-            font=font_tuple(10, "bold"),
+            font=font_tuple(9, "bold"),
             anchor="w",
             tags=("marker_name",)
         )
@@ -949,7 +947,7 @@ class EditorFlowchartMixin:
             x + port_radius, input_port_y + port_radius,
             fill="#1e1e1e",
             outline="#00bcd4",
-            width=2,
+            width=1,
             tags=("marker_input_port",)
         )
         
@@ -959,7 +957,7 @@ class EditorFlowchartMixin:
             x + container_width + port_radius, input_port_y + port_radius,
             fill="#1e1e1e",
             outline="#00bcd4",
-            width=2,
+            width=1,
             tags=("marker_output_port",)
         )
         
@@ -1190,5 +1188,3 @@ class EditorFlowchartMixin:
         
         except Exception as e:
             pass
-
-

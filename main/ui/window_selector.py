@@ -129,8 +129,10 @@ class WindowSelectorDialog(tb.Toplevel):
     """
     def __init__(self, parent, on_select):
         super().__init__(parent)
+        from utils.lang import ui_text
+        self._ui = lambda text: ui_text(text, getattr(parent, "actual_language", "繁體中文"))
         apply_mimic_window_style(self, parent)
-        self.title("選擇目標視窗")
+        self.title(self._ui("選擇目標視窗"))
         self.resizable(True, True)
         self.transient(parent)
         self.grab_set()
@@ -173,16 +175,16 @@ class WindowSelectorDialog(tb.Toplevel):
         btn_frame = tb.Frame(frm)
         btn_frame.pack(fill="y", side="right", padx=(1, 0))
 
-        self.select_btn = tb.Button(btn_frame, text="確認", bootstyle=SUCCESS, width=14, command=self._on_select)
+        self.select_btn = tb.Button(btn_frame, text=self._ui("確認"), bootstyle=SUCCESS, width=14, command=self._on_select)
         self.select_btn.pack(pady=(0, 1), fill="x")
 
-        self.refresh_btn = tb.Button(btn_frame, text="重新整理", bootstyle=SECONDARY, width=14, command=self.refresh)
+        self.refresh_btn = tb.Button(btn_frame, text=self._ui("重新整理"), bootstyle=SECONDARY, width=14, command=self.refresh)
         self.refresh_btn.pack(pady=(0, 1), fill="x")
 
-        self.clear_btn = tb.Button(btn_frame, text="清除", bootstyle=WARNING, width=14, command=self._on_clear)
+        self.clear_btn = tb.Button(btn_frame, text=self._ui("清除"), bootstyle=WARNING, width=14, command=self._on_clear)
         self.clear_btn.pack(pady=(0, 1), fill="x")
 
-        self.cancel_btn = tb.Button(btn_frame, text="取消", bootstyle=SECONDARY, width=14, command=self._on_cancel)
+        self.cancel_btn = tb.Button(btn_frame, text=self._ui("取消"), bootstyle=SECONDARY, width=14, command=self._on_cancel)
         self.cancel_btn.pack(pady=(0, 1), fill="x")
 
         self._items = []

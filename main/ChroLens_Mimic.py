@@ -9,7 +9,7 @@
 # 該檔案包含所有開發規範、流程說明、版本管理規則和重要備註
 # ═══════════════════════════════════════════════════════════════════════════
 
-VERSION = "2.8.9"
+VERSION = "2.9.2"
 
 import ttkbootstrap as tb
 from ttkbootstrap.constants import *
@@ -21,6 +21,7 @@ import ctypes
 import win32api
 import win32gui
 import win32con
+from background_click import is_background_only
 import pywintypes
 import random  # 新增
 import tkinter.font as tkfont
@@ -29,6 +30,7 @@ import traceback
 import re
 import ast
 import os
+from ui.window_layout import allow_toolbar_wrap, fit_window_to_work_area, flow_columns, grid_flow
 
 # ════════════════════════════════════════════════════════════════════════════
 # 應用程式根目錄解析（支援 .py 直接執行 & PyInstaller .exe 打包）
@@ -128,40 +130,24 @@ def _bg_load_libraries(callback=None):
         YOLO_AVAILABLE = False
         print("[提示] YOLO 未安裝，使用 OpenCV 模板比對。pip install ultralytics")
 
-    CNOCR_AVAILABLE = False
-    try:
-        import cnocr
-        CNOCR_AVAILABLE = True
-        OCR_AVAILABLE = True
-        OCR_ENGINE_TYPE = 'cnocr'
-        print("[OK] cnocr 已載入 (中英文辨識優化)")
-    except Exception as ocr_error:
-        print(f"[警告] cnocr 載入失敗，將嘗試其他 OCR 引擎：{ocr_error}")
-
-    DDDDOCR_AVAILABLE = False
-    try:
-        import ddddocr
-        DDDDOCR_AVAILABLE = True
-        OCR_AVAILABLE = True
-        if OCR_ENGINE_TYPE is None:
-            OCR_ENGINE_TYPE = 'ddddocr'
-        print("[OK] ddddocr 已載入 (驗證碼辨識優化)")
-    except Exception as ocr_error:
-        print(f"[警告] ddddocr 載入失敗：{ocr_error}")
-
-    TESSERACT_AVAILABLE = False
-    try:
-        import pytesseract
-        TESSERACT_AVAILABLE = True
-        OCR_AVAILABLE = True
-        if OCR_ENGINE_TYPE is None:
-            OCR_ENGINE_TYPE = 'tesseract'
-        print("[OK] Tesseract OCR 已載入")
-    except Exception as ocr_error:
-        print(f"[警告] Tesseract OCR 載入失敗：{ocr_error}")
-
-    if not OCR_AVAILABLE:
-        print("[提示] OCR 套件未安裝 (cnocr, ddddocr 或 pytesseract)，文字辨識功能將無法使用")
+    # OCR 模型會在首次使用時由 OCRTrigger 載入。這裡只檢查模組存在，避免
+    # Torch/ONNX 模型初始化與主視窗、錄製器爭用 CPU，拖慢啟動與開窗速度。
+    import importlib.util
+    CNOCR_AVAILABLE = importlib.util.find_spec('cnocr') is not None
+    DDDDOCR_AVAILABLE = importlib.util.find_spec('ddddocr') is not None
+    TESSERACT_AVAILABLE = importlib.util.find_spec('pytesseract') is not None
+    rapidocr_available = importlib.util.find_spec('rapidocr') is not None
+    OCR_AVAILABLE = any((rapidocr_available, CNOCR_AVAILABLE, DDDDOCR_AVAILABLE, TESSERACT_AVAILABLE))
+    OCR_ENGINE_TYPE = (
+        'rapidocr' if rapidocr_available else
+        'cnocr' if CNOCR_AVAILABLE else
+        'ddddocr' if DDDDOCR_AVAILABLE else
+        'tesseract' if TESSERACT_AVAILABLE else None
+    )
+    if OCR_AVAILABLE:
+        print(f"[OK] OCR 後端已偵測：{OCR_ENGINE_TYPE}（首次使用時載入模型）")
+    else:
+        print("[提示] OCR 套件未安裝 (rapidocr、cnocr、ddddocr 或 pytesseract)，文字辨識功能將無法使用")
 
     if callback:
         callback()
@@ -293,7 +279,7 @@ def _load_visual_script_editor():
         print("[OK] 已載入文字指令編輯器")
     return VisualScriptEditor
 try:
-    from utils.lang import LANG_MAP
+    from utils.lang import LANG_MAP, get_lang_map, ui_text
 except Exception as e:
     print(f"無法匯入 LANG_MAP: {e}")
 
@@ -433,21 +419,6 @@ def show_error_window(window_name):
         '錯誤',
         0x10  # MB_ICONERROR
     )
-
-def client_to_screen(hwnd, rel_x, rel_y, window_name=""):
-    try:
-        left, top, right, bottom = win32gui.GetWindowRect(hwnd)
-        abs_x = left + rel_x
-        abs_y = top + rel_y
-        return abs_x, abs_y
-    except pywintypes.error:
-        ctypes.windll.user32.MessageBoxW(
-            0,
-            f'找不到 "{window_name}" 視窗，請重試',
-            '錯誤',
-            0x10  # MB_ICONERROR
-        )
-        raise
 
 # ====== 滑鼠控制函式放在這裡 ======
 def move_mouse_abs(x, y):
@@ -1077,6 +1048,15 @@ def client_to_screen(hwnd, x, y):
     left, top, right, bottom = win32gui.GetWindowRect(hwnd)
     return left + x, top + y
 
+def _time_cycle_display_remaining(phase, deadline, interval, now):
+    if not phase or deadline is None:
+        return None
+
+    phase_remaining = max(0.0, deadline - now)
+    if phase == "running":
+        return phase_remaining, phase_remaining + max(0.0, interval)
+    return 0.0, phase_remaining
+
 class RecorderApp(tb.Window):
     def __init__(self):
         # 初始化基本變數
@@ -1251,7 +1231,7 @@ class RecorderApp(tb.Window):
             )
             group.pack_propagate(False)
             control.pack(fill="both", expand=True)
-            Tooltip(control, tooltip)
+            control.tooltip = Tooltip(control, tooltip)
             return control
 
         def create_blank_group(parent, row, column, place_managed=False):
@@ -1297,9 +1277,13 @@ class RecorderApp(tb.Window):
 
         # 設定響應式佈局 (Responsive Layout / Adaptive Window)
         # 設定最小視窗尺寸並允許彈性調整
-        self.minsize(1100, 600)  # 增加最小寬度以容納新功能
-        self.geometry("1150x620")  # 增加初始寬度和高度
         self.resizable(True, True)  # 允許調整大小
+        scale = float(self.tk.call("tk", "scaling")) / (96 / 72)
+        initial_width, _ = fit_window_to_work_area(
+            self, preferred=(1150, 620),
+            minimum=(max(760, round(435 * scale)), max(540, round(309 * scale))),
+            saved=self.user_config.get("main_geometry"),
+        )
         
         # 啟用內容自動適應
         self.update_idletasks()  # 更新所有待處理的 GUI 事件
@@ -1312,6 +1296,7 @@ class RecorderApp(tb.Window):
         self._record_start_time = None
         self._play_start_time = None
         self._total_play_time = 0
+        self._time_cycle_interval = 0.0
 
         # 設定腳本資料夾
         configured_script_dir = self.user_config.get("script_dir") or SCRIPTS_DIR
@@ -1399,7 +1384,8 @@ class RecorderApp(tb.Window):
 
         self.speed_var = tk.StringVar(value=self.user_config.get("speed", "100"))
         self.lbl_speed, speed_entry = create_parameter_group(0, "速度", self.speed_var, 4)
-        self.speed_tooltip = Tooltip(self.lbl_speed, "正常速度1倍=100,範圍1~1000")
+        ui_lang_map = LANG_MAP.get(self.language_var.get(), LANG_MAP["繁體中文"])
+        self.speed_tooltip = Tooltip(self.lbl_speed, ui_lang_map["速度提示"])
         self.update_speed_tooltip()
         saved_lang = self.user_config.get("language", "繁體中文")
         self.language_var = tk.StringVar(self, value=saved_lang)
@@ -1407,21 +1393,29 @@ class RecorderApp(tb.Window):
         self.repeat_var = tk.StringVar(value=self.user_config.get("repeat", "1"))
         self.repeat_label, entry_repeat = create_parameter_group(1, "重複", self.repeat_var, 4)
         # 添加重複次數的懸浮提示
-        self.repeat_tooltip = Tooltip(self.repeat_label, "設定重複執行次數\n輸入 0 表示無限重複\n右鍵點擊輸入框可快速設為0")
+        self.repeat_tooltip = Tooltip(self.repeat_label, ui_lang_map["重複次數提示"])
 
         self.repeat_time_var = tk.StringVar(value="00:00:00")
         self.repeat_time_label, entry_repeat_time = create_parameter_group(
             2, "執行時間", self.repeat_time_var, 8, justify="center"
         )
-        self.repeat_time_tooltip = Tooltip(self.repeat_time_label, "設定總運作時間，格式HH:MM:SS\n例如: 01:30:00 表示持續1.5小時\n留空或00:00:00則依重複次數執行")
+        self.repeat_time_tooltip = Tooltip(
+            self.repeat_time_label,
+            ui_lang_map["執行時間提示"]
+        )
+        self.stop_condition_var = tk.StringVar(value="repeat")
 
         self.repeat_interval_var = tk.StringVar(value="00:00:00")
         self.repeat_interval_label, repeat_interval_entry = create_parameter_group(
             3, "重複間隔", self.repeat_interval_var, 8, justify="center"
         )
-        self.repeat_interval_tooltip = Tooltip(self.repeat_interval_label, "每次重複之間的等待時間\n格式HH:MM:SS，例如: 00:00:30\n表示每次執行完等待30秒再開始下一次")
+        self.repeat_interval_tooltip = Tooltip(
+            self.repeat_interval_label,
+            ui_lang_map["重複間隔提示"]
+        )
 
         frm_bottom.update_idletasks()
+        self.repeat_interval_tooltip.text = ui_lang_map["重複間隔提示"]
         parameter_group_height = max(
             (group.winfo_reqheight() for group in parameter_group_frames),
             default=0,
@@ -1433,11 +1427,11 @@ class RecorderApp(tb.Window):
             4,
             "隨機",
             self.random_interval_var,
-            "勾選後，重複間隔將在0到設定值之間隨機\n可避免被偵測為機器人行為",
+            ui_lang_map["隨機間隔提示"],
             padx=(0, 1),
             place_managed=True,
         )
-        self.random_interval_tooltip = self.random_interval_check
+        self.random_interval_tooltip = self.random_interval_check.tooltip
         self.random_interval_group = self.random_interval_check.master
 
         # ====== 自動切換 MiniMode 勾選框 ======
@@ -1462,7 +1456,7 @@ class RecorderApp(tb.Window):
             lang_map.get("勾選後最小化將隱藏至系統匣", "勾選後最小化將隱藏至系統匣"),
             padx=(0, 1),
         )
-        create_blank_group(frm_top, 0, 7)
+        top_blank_group = create_blank_group(frm_top, 0, 7)
         
         # 系統匣圖示實例
         self.tray_icon = None
@@ -1481,7 +1475,7 @@ class RecorderApp(tb.Window):
             bd=0,
         )
         self.save_script_btn = tb.Button(
-            self.save_script_group, textvariable=self.save_script_btn_text, width=12,
+            self.save_script_group, textvariable=self.save_script_btn_text,
             style="SaveScript.TButton",
             command=self.save_script_settings
         )
@@ -1511,7 +1505,7 @@ class RecorderApp(tb.Window):
         self.sound_toggle.pack(side="left", fill="y", padx=(2, 0))
         self.sound_settings_button = tb.Button(
             self.sound_settings_group,
-            text="音效",
+            text=lang_map["音效"],
             style="SoundSettings.TButton",
             command=self.open_sound_settings,
         )
@@ -1522,12 +1516,36 @@ class RecorderApp(tb.Window):
             height=action_control_height,
         )
         self.sound_settings_group.pack_propagate(False)
+        self.stop_condition_group = tk.Frame(
+            frm_bottom,
+            bg=parameter_background,
+            highlightbackground=parameter_border,
+            highlightthickness=1,
+            bd=0,
+        )
+        self.stop_condition_button = tb.Button(
+            self.stop_condition_group,
+            text=lang_map["停止條件"],
+            style="SoundSettings.TButton",
+            command=self.open_stop_condition_settings,
+        )
+        self.stop_condition_button.pack(fill="both", expand=True)
+        self.stop_condition_group.update_idletasks()
+        self.stop_condition_group.configure(
+            width=self.stop_condition_button.winfo_reqwidth() + 2,
+            height=action_control_height,
+        )
+        self.stop_condition_group.pack_propagate(False)
         self.bottom_blank_group = create_blank_group(frm_bottom, 0, 6, place_managed=True)
 
-        def align_save_group(event=None):
-            if not self.save_script_group.winfo_exists():
+        alignment_pending = False
+        compact_toolbars = False
+
+        def align_save_group():
+            nonlocal alignment_pending
+            alignment_pending = False
+            if compact_toolbars or not self.save_script_group.winfo_exists():
                 return
-            self.update_idletasks()
             bottom_padding = self.tk.splitlist(frm_bottom.cget("padding"))
             left_padding = self.winfo_pixels(bottom_padding[0])
             right_padding = self.winfo_pixels(bottom_padding[2]) if len(bottom_padding) >= 4 else left_padding
@@ -1554,28 +1572,58 @@ class RecorderApp(tb.Window):
                 height=action_control_height,
             )
             mini_right_in_bottom = mini_left_in_bottom + mini_width
-            sound_width = min(
-                self.sound_settings_group.winfo_reqwidth(),
-                max(0, bottom_right - bottom_left - mini_right_in_bottom),
+            auto_group = self.main_auto_mini_check.master
+            auto_left = auto_group.winfo_rootx() - bottom_left
+            auto_width = auto_group.winfo_width()
+            if auto_width <= 1:
+                auto_width = auto_group.winfo_reqwidth()
+            auto_right = auto_left + auto_width
+            hide_group = self.hide_to_tray_check.master
+            hide_left = hide_group.winfo_rootx() - bottom_left
+            row_gap = max(0, hide_left - auto_right)
+            parent_right = bottom_right - bottom_left
+            stop_condition_left = max(
+                mini_right_in_bottom,
+                min(parent_right, hide_left),
             )
+            hide_width = hide_group.winfo_width()
+            if hide_width <= 1:
+                hide_width = hide_group.winfo_reqwidth()
+            stop_condition_width = min(
+                hide_width,
+                max(0, parent_right - stop_condition_left),
+            )
+            self.stop_condition_group.configure(width=stop_condition_width)
+            sound_width = max(0, stop_condition_left - auto_left - row_gap)
             self.sound_settings_group.place(
-                x=mini_right_in_bottom,
+                x=auto_left,
                 y=0,
                 width=sound_width,
                 height=action_control_height,
             )
-            self.bottom_blank_group.place(
-                x=mini_right_in_bottom + sound_width,
+            self.stop_condition_group.place(
+                x=stop_condition_left,
                 y=0,
-                width=max(0, bottom_right - bottom_left - mini_right_in_bottom - sound_width),
+                width=stop_condition_width,
+                height=action_control_height,
+            )
+            blank_left = stop_condition_left + stop_condition_width
+            self.bottom_blank_group.place(
+                x=blank_left,
+                y=0,
+                width=max(0, bottom_right - bottom_left - blank_left),
                 height=action_control_height,
             )
 
+        def schedule_alignment(event=None):
+            nonlocal alignment_pending
+            if not alignment_pending:
+                alignment_pending = True
+                self.after_idle(align_save_group)
+
         for layout_widget in (self, frm_top, frm_bottom):
-            layout_widget.bind(
-                "<Configure>", lambda event: self.after_idle(align_save_group), add="+"
-            )
-        self.after_idle(align_save_group)
+            layout_widget.bind("<Configure>", schedule_alignment, add="+")
+        schedule_alignment()
 
         # ====== 時間輸入驗證 ======
         def validate_time_input(P):
@@ -1593,9 +1641,9 @@ class RecorderApp(tb.Window):
             seconds = self._parse_time_to_seconds(t)
             if self._is_playlist_selected():
                 self._update_playlist_total_time()
-            elif seconds > 0:
+            elif self.stop_condition_var.get() == "time" and seconds > 0:
                 self.update_total_time_label(seconds)
-            else:
+            elif self.stop_condition_var.get() == "time":
                 self.update_total_time_label(0)
         self.repeat_time_var.trace_add("write", on_repeat_time_change)
         for duration_var in (self.speed_var, self.repeat_var, self.repeat_interval_var):
@@ -1890,7 +1938,8 @@ class RecorderApp(tb.Window):
             if hasattr(self, "clear_log_btn"):
                 self.clear_log_btn.config(state="disabled" if self.track_mode_var.get() else "normal")
             if self.track_mode_var.get():
-                track_btn.config(text="腳本動態")
+                current_lang_map = LANG_MAP.get(self.language_var.get(), LANG_MAP["繁體中文"])
+                track_btn.config(text=current_lang_map["腳本動態"])
                 try:
                     if self._is_playlist_selected():
                         target_script_path = self._current_playlist_script_path()
@@ -1949,7 +1998,8 @@ class RecorderApp(tb.Window):
                 except Exception as e:
                     print("Track mode error:", e)
             else:
-                track_btn.config(text="日誌動態")
+                current_lang_map = LANG_MAP.get(self.language_var.get(), LANG_MAP["繁體中文"])
+                track_btn.config(text=current_lang_map["日誌動態"])
                 if self._track_mode_saved_log:
                     self.log_text.config(state="normal")
                     self.log_text.delete("1.0", "end")
@@ -1964,13 +2014,14 @@ class RecorderApp(tb.Window):
                     
         track_btn = tb.Checkbutton(
             log_ctrl_group,
-            text="日誌動態",
+            text=lang_map["日誌動態"],
             variable=self.track_mode_var,
             bootstyle="success-round-toggle",
             style="WorkspacePanel.TCheckbutton",
             command=_on_track_mode_toggle,
         )
         track_btn.grid(row=0, column=0, sticky="nsew", padx=(4, 0))
+        self.track_mode_btn = track_btn
         self._on_track_mode_toggle_cb = _on_track_mode_toggle
 
         def clear_log():
@@ -1982,7 +2033,7 @@ class RecorderApp(tb.Window):
             
         clear_btn = tb.Button(
             log_ctrl_group,
-            text="清除日誌",
+            text=lang_map["清除日誌"],
             style="WorkspacePanel.TButton",
             command=clear_log,
         )
@@ -2016,29 +2067,28 @@ class RecorderApp(tb.Window):
         pl_btn_frame.pack(fill="x", padx=0, pady=(1, 1))
         
         # Buttons: "讀取腳本", "清除", "取消/恢復", "儲存組合", "隨機"
-        self.pl_load_btn = tb.Button(pl_btn_frame, text=lang_map.get("讀取腳本", "讀取腳本"), width=7, padding=(1, 0), style="Playlist.TButton", bootstyle="info-outline", command=self.pl_load_scripts)
+        self.pl_load_btn = tb.Button(pl_btn_frame, text=lang_map["讀取腳本"], padding=(1, 0), style="Playlist.TButton", bootstyle="info-outline", command=self.pl_load_scripts)
         self.pl_load_btn.pack(side="left", fill="y", padx=(0, 1))
         
-        self.pl_clear_btn = tb.Button(pl_btn_frame, text=lang_map.get("清除", "清除"), width=4, padding=(1, 0), style="Playlist.TButton", bootstyle="danger-outline", command=self.pl_clear)
+        self.pl_clear_btn = tb.Button(pl_btn_frame, text=lang_map["清除"], padding=(1, 0), style="Playlist.TButton", bootstyle="danger-outline", command=self.pl_clear)
         self.pl_clear_btn.pack(side="left", fill="y", padx=(0, 1))
         
-        self.pl_toggle_btn = tb.Button(pl_btn_frame, text=lang_map["暫停"], width=4, padding=(1, 0), style="Playlist.TButton", bootstyle="warning-outline", command=self.pl_toggle)
+        self.pl_toggle_btn = tb.Button(pl_btn_frame, text=lang_map["暫停"], padding=(1, 0), style="Playlist.TButton", bootstyle="warning-outline", command=self.pl_toggle)
         self.pl_toggle_btn.pack(side="left", fill="y", padx=(0, 1))
         
-        self.pl_save_btn = tb.Button(pl_btn_frame, text=lang_map.get("儲存組合", "儲存組合"), width=8, padding=(1, 0), style="Playlist.TButton", bootstyle="success-outline", command=self.pl_save)
+        self.pl_save_btn = tb.Button(pl_btn_frame, text=lang_map["儲存組合"], padding=(1, 0), style="Playlist.TButton", bootstyle="success-outline", command=self.pl_save)
         self.pl_save_btn.pack(side="left", fill="y", padx=(0, 1))
         
-        self.pl_sync_btn = tb.Button(pl_btn_frame, text=lang_map.get("同步", "同步"), width=4, padding=(1, 0), style="Playlist.TButton", bootstyle="info-outline", command=self.pl_sync_all)
+        self.pl_sync_btn = tb.Button(pl_btn_frame, text=lang_map["同步"], padding=(1, 0), style="Playlist.TButton", bootstyle="info-outline", command=self.pl_sync_all)
         self.pl_sync_btn.pack(side="left", fill="y", padx=0)
         self.pl_title_label = tb.Label(
             pl_btn_frame,
-            text="群組播放佇列",
+            text=lang_map["群組播放佇列"],
             font=font_tuple(9),
             anchor="center",
         )
         self.pl_title_label.pack(side="left", fill="both", expand=True, padx=(1, 0))
-        pl_btn_frame.configure(height=parameter_group_height)
-        pl_btn_frame.pack_propagate(False)
+        allow_toolbar_wrap(pl_btn_frame)
         
         # (已移除上下移動按鈕，因清單支援直接拖曳)
         
@@ -2137,7 +2187,12 @@ class RecorderApp(tb.Window):
         hotkey_entry.pack(fill="x", pady=(0, 1))
         # 改用 KeyPress 事件以正確捕捉組合鍵
         hotkey_entry.bind("<KeyPress>", self.on_hotkey_entry_key)
-        hotkey_entry.bind("<FocusIn>", lambda e: self.hotkey_capture_var.set("輸入按鍵"))
+        hotkey_entry.bind(
+            "<FocusIn>",
+            lambda e: self.hotkey_capture_var.set(
+                LANG_MAP.get(self.language_var.get(), LANG_MAP["繁體中文"])["輸入按鍵"]
+            ),
+        )
         hotkey_entry.bind("<FocusOut>", lambda e: None)
 
         # ====== 圖片辨識強度 ======
@@ -2145,10 +2200,7 @@ class RecorderApp(tb.Window):
         self.img_threshold_label.pack(anchor="w", pady=(0, 1))
         
         self.img_threshold_var = tk.StringVar()
-        thresholds = [
-            "0.6 (極度寬鬆)", "0.65", "0.7 (預設較寬鬆)", "0.75", 
-            "0.8 (建議值)", "0.85", "0.9 (嚴格)", "0.95 (極為嚴格)"
-        ]
+        thresholds = self._threshold_choices()
         self.img_threshold_var.set(thresholds[4])
         self.img_threshold_combo = tb.Combobox(
             self.script_right_frame, textvariable=self.img_threshold_var, values=thresholds, 
@@ -2220,7 +2272,7 @@ class RecorderApp(tb.Window):
 
         self.window_target_btn = tb.Button(
             self.script_right_frame,
-            text="指定視窗",
+            text=lang_map["指定視窗"],
             width=16,
             bootstyle=INFO,
             state="disabled",
@@ -2244,7 +2296,7 @@ class RecorderApp(tb.Window):
         # 版本資訊按鈕
         self.version_info_btn = tb.Button(
             self.global_setting_frame,
-            text="版本",
+            text=lang_map["版本"],
             style="SideNav.TButton",
             command=self.show_version_info,
             bootstyle=INFO
@@ -2269,16 +2321,157 @@ class RecorderApp(tb.Window):
 
         # ====== 初始化設定 ======
         self.show_page(0)
+        top_controls = (
+            self.btn_start, self.btn_pause, self.btn_stop, self.btn_play, self.mini_mode_btn,
+            self.main_auto_mini_check.master, self.hide_to_tray_check.master,
+        )
+        desktop_action_width = sum(widget.winfo_reqwidth() + 1 for widget in top_controls)
+        bottom_actions = (self.random_interval_group, self.save_script_group,
+                          self.sound_settings_group, self.stop_condition_group)
+        status_frames = (repeat_count_frame, total_frame, countdown_frame, time_frame)
+        playlist_buttons = (self.pl_load_btn, self.pl_clear_btn, self.pl_toggle_btn,
+                            self.pl_save_btn, self.pl_sync_btn)
+        original_grids = [(widget, widget.grid_info())
+                          for widget in (*top_controls, *parameter_group_frames, top_blank_group)]
+        global_controls = (self.btn_hotkey, self.about_btn, self.version_info_btn, self.language_combo)
+        global_packing = [(widget, widget.pack_info()) for widget in global_controls]
+        page_packing = [(widget, widget.pack_info()) for widget in self.page_buttons]
+        workspace_grids = [(widget, widget.grid_info()) for widget in (
+            self.left_column_frame, self.page_content_frame, self.page_nav_frame, self.global_setting_frame,
+        )]
+        rename_width = self.rename_group.winfo_reqwidth()
+        rename_entry_width = self.rename_entry.cget("width")
+        desktop_sidebar_width = self.left_column_frame.winfo_reqwidth()
+        layout_state = None
+        layout_after = None
+
+        def reflow(width):
+            nonlocal compact_toolbars, layout_state
+            width -= 6
+            status_wrap = width < (sum(widget.winfo_reqwidth() for widget in status_frames)
+                                   + self.select_target_btn.winfo_reqwidth() + 12)
+            compact = self.actual_language != "繁體中文" or status_wrap or width < desktop_action_width
+            playlist_width = (sum(button.winfo_reqwidth() + 1 for button in playlist_buttons)
+                              + self.pl_title_label.winfo_reqwidth())
+            content_width = width if compact else width - desktop_sidebar_width
+            stacked = content_width * 0.46 < playlist_width
+            action_widths = (
+                self.random_interval_check.winfo_reqwidth(),
+                self.save_script_btn.winfo_reqwidth(),
+                self.sound_toggle.winfo_reqwidth() + self.sound_settings_button.winfo_reqwidth() + 4,
+                self.stop_condition_button.winfo_reqwidth(),
+            )
+            bottom = (*parameter_group_frames, *bottom_actions)
+            if compact:
+                if not compact_toolbars:
+                    for button in top_controls[:5]:
+                        button.configure(width=0)
+                bottom_cell = max(max(action_widths) + 3,
+                                  max(widget.winfo_reqwidth() + 1 for widget in parameter_group_frames))
+                status_columns = len(status_frames) if (
+                    sum(widget.winfo_reqwidth() + 1 for widget in status_frames) <= width
+                ) else flow_columns(status_frames, width)
+                columns = (flow_columns(top_controls, width), max(1, width // bottom_cell),
+                           status_columns)
+            else:
+                columns = ()
+            new_state = (compact, stacked, status_wrap, columns, self.actual_language, action_widths)
+            if new_state == layout_state:
+                return
+            was_compact = compact_toolbars
+            status_was_wrapped = layout_state is not None and layout_state[2]
+            compact_toolbars, layout_state = compact, new_state
+
+            if compact:
+                top_blank_group.grid_remove()
+                self.bottom_blank_group.place_forget()
+                grid_flow(top_controls, columns[0])
+                for group, request in zip(bottom_actions, action_widths):
+                    group.place_forget()
+                    group.configure(width=request + 2, height=action_control_height)
+                grid_flow(bottom, columns[1])
+                frm_script.grid_columnconfigure(1, minsize=0, weight=1)
+                self.rename_entry.configure(width=8)
+                self.rename_entry.pack_configure(fill="x", expand=True)
+                for widget in (*global_controls, *self.page_buttons):
+                    widget.pack_forget()
+                grid_flow(global_controls, flow_columns(global_controls, width))
+                grid_flow(self.page_buttons, flow_columns(
+                    self.page_buttons, width - self.mouse_pos_group.winfo_reqwidth()
+                ))
+                frm_page.grid_rowconfigure(0, weight=0)
+                frm_page.grid_rowconfigure(1, weight=1)
+                self.left_column_frame.grid_configure(columnspan=2)
+                self.left_column_frame.grid_columnconfigure(1, weight=1)
+                self.page_nav_frame.grid_configure(row=0, column=1, sticky="w")
+                self.global_setting_frame.grid_configure(row=1, column=0, columnspan=2, sticky="w", pady=0)
+                self.page_content_frame.grid_configure(row=1, column=0, columnspan=2)
+            elif was_compact:
+                for button in top_controls[:5]:
+                    button.configure(width=main_button_width)
+                for widget, options in original_grids:
+                    widget.grid(**options)
+                for group in bottom_actions:
+                    group.grid_forget()
+                for widget in (*global_controls, *self.page_buttons):
+                    widget.grid_forget()
+                for widget, options in (*global_packing, *page_packing):
+                    widget.pack(**options)
+                for widget, options in workspace_grids:
+                    widget.grid(**options)
+                self.left_column_frame.grid_columnconfigure(1, weight=0)
+                frm_page.grid_rowconfigure(0, weight=1)
+                frm_page.grid_rowconfigure(1, weight=0)
+                frm_script.grid_columnconfigure(1, minsize=rename_width, weight=0)
+                self.rename_entry.configure(width=rename_entry_width)
+                self.rename_entry.pack_configure(fill="none", expand=False)
+                schedule_alignment()
+
+            if status_wrap:
+                for frame in (target_field, *status_frames):
+                    frame.pack_forget()
+                target_field.grid(row=0, column=0, columnspan=columns[2], sticky="ew")
+                grid_flow(status_frames, columns[2], start_row=1)
+            elif status_was_wrapped:
+                for frame in (target_field, *status_frames):
+                    frame.grid_forget()
+                for frame in reversed(status_frames):
+                    frame.pack(side="right")
+                target_field.pack(side="right", fill="x", expand=True, padx=(0, 1))
+
+            row_group = "log_height" if stacked else ""
+            self.log_page_frame.grid_rowconfigure(0, uniform=row_group)
+            self.log_page_frame.grid_rowconfigure(1, weight=int(stacked), uniform=row_group)
+            self.log_page_frame.grid_columnconfigure(1, weight=0 if stacked else 46)
+            span = 2 if stacked else 1
+            self.log_panel.grid_configure(columnspan=span)
+            self.playlist_frame.grid_configure(row=int(stacked), column=0 if stacked else 1, columnspan=span)
+
+        def apply_layout():
+            nonlocal layout_after
+            layout_after = None
+            reflow(self.winfo_width())
+
+        def schedule_layout(event=None):
+            nonlocal layout_after
+            if (event is None or (event.widget == self and event.width > 1)) and layout_after is None:
+                layout_after = self.after_idle(apply_layout)
+
+        self._schedule_main_layout = schedule_layout
+        self._apply_main_language(saved_lang)
+        reflow(initial_width)
+        self.bind("<Configure>", schedule_layout, add="+")
 
         self.after(50, self.refresh_script_list)
         self.after(150, self._load_autosaved_playlist)
         self.after(250, self._load_initial_script)
-        self.after(800, self._start_bg_load_libraries)
-        self.after(1500, self._delayed_init)
+        # 先讓核心錄製器與快捷鍵可用；大型 AI 套件留給閒置後背景載入。
+        self.after(300, self._delayed_init)
+        self.after(1800, self._start_bg_load_libraries)
 
     def _load_initial_script(self):
         script_name = self.script_var.get()
-        if script_name and script_name != "腳本選單":
+        if not self._is_script_placeholder(script_name):
             self.on_script_selected()
 
     def show_ocr_diagnostic(self, image_np, text):
@@ -2308,7 +2501,7 @@ class RecorderApp(tb.Window):
         if getattr(self, "_bg_library_thread", None) and self._bg_library_thread.is_alive():
             return
 
-        self.log("正在背景載入 AI/OCR 套件，主介面可繼續操作。")
+        self.log(self._ui("正在背景載入 AI/OCR 套件，主介面可繼續操作。"))
 
         def load_libraries():
             try:
@@ -2374,7 +2567,7 @@ class RecorderApp(tb.Window):
             self.log(details)
             self.log("[提示] 請在目前使用的 .venv 執行: python -m pip install -r requirements.txt")
             return
-        self.log("核心錄製器已就緒。")
+        self.log(self._ui("核心錄製器已就緒。"))
 
     def _delayed_init(self):
         """延遲初始化核心引擎，確保日誌視窗已就緒"""
@@ -2590,6 +2783,37 @@ class RecorderApp(tb.Window):
         except Exception:
             return 0
         return 0
+
+    def _load_stop_condition(self, settings):
+        stop_condition = settings.get("stop_condition", "repeat")
+        if stop_condition not in {"time", "repeat"}:
+            stop_condition = "repeat"
+        self.stop_condition_var.set(stop_condition)
+
+    def _save_stop_condition_to_current_script(self, stop_condition):
+        script = self.script_var.get().strip()
+        if self._is_script_placeholder(script) or self._is_playlist_selected():
+            self.log("\u76ee\u524d\u6c92\u6709\u53ef\u5132\u5b58\u7684\u55ae\u4e00\u8173\u672c\uff1b\u8a2d\u5b9a\u5c07\u65bc\u65b0\u8173\u672c\u5efa\u7acb\u6642\u4e00\u4f75\u5132\u5b58\u3002")
+            return
+
+        script_file = script if script.lower().endswith(".json") else f"{script}.json"
+        path = os.path.join(self.script_dir, script_file)
+        if not os.path.isfile(path):
+            raise FileNotFoundError(f"\u627e\u4e0d\u5230\u8173\u672c\u6a94\u6848: {script_file}")
+
+        sio_save_script_settings(path, {"stop_condition": stop_condition})
+        if isinstance(getattr(self, "script_settings", None), dict):
+            self.script_settings["stop_condition"] = stop_condition
+        editor = getattr(self, "visual_editor_window", None)
+        editor_path = getattr(editor, "script_path", None)
+        editor_settings = getattr(editor, "original_settings", None)
+        if (
+            editor_path
+            and os.path.normcase(os.path.abspath(editor_path)) == os.path.normcase(os.path.abspath(path))
+            and isinstance(editor_settings, dict)
+        ):
+            editor_settings["stop_condition"] = stop_condition
+        self.log(f"\u505c\u6b62\u689d\u4ef6\u5df2\u81ea\u52d5\u5132\u5b58\u5230\u8173\u672c: {script}")
     
     def _actions_to_events(self, actions):
         """將視覺化編輯器的動作列表轉換為事件列表
@@ -2981,19 +3205,32 @@ class RecorderApp(tb.Window):
     
     
 
+    def _ui(self, text):
+        return ui_text(text, self.language_var.get())
+
+    def _threshold_choices(self):
+        levels = (("0.6", "極度寬鬆"), ("0.65", ""), ("0.7", "預設較寬鬆"), ("0.75", ""),
+                  ("0.8", "建議值"), ("0.85", ""), ("0.9", "嚴格"), ("0.95", "極為嚴格"))
+        return [f"{number} ({self._ui(label)})" if label else number for number, label in levels]
+
     def change_language(self, event=None):
         lang = self.language_display_var.get()
         if lang == "Language" or not lang:
             return
         
         # 更新實際語言和顯示
-        self.actual_language = lang
-        self.language_var.set(lang)
+        self._apply_main_language(lang)
         
         # 更新完後重置顯示為 "Language"
         self.after(100, lambda: self.language_display_var.set("Language"))
         
-        lang_map = LANG_MAP.get(lang, LANG_MAP["繁體中文"])
+        self.user_config["language"] = lang
+        self.save_config()
+
+    def _apply_main_language(self, lang):
+        self.actual_language = lang
+        self.language_var.set(lang)
+        lang_map = get_lang_map(lang)
         self.btn_start.config(text=lang_map["開始錄製"] + f" ({self.hotkey_map['start']})")
         self._update_pause_button_label()
         self.btn_stop.config(text=lang_map["停止"] + f" ({self.hotkey_map['stop']})")
@@ -3010,6 +3247,22 @@ class RecorderApp(tb.Window):
         self.repeat_time_label.config(text=lang_map["執行時間"])
         self.repeat_interval_label.config(text=lang_map["重複間隔"])
         self._resize_status_frames()
+        if hasattr(self, "sound_settings_button"):
+            self.sound_settings_button.config(text=lang_map["音效"])
+        if hasattr(self, "stop_condition_button"):
+            self.stop_condition_button.config(text=lang_map["停止條件"])
+        if hasattr(self, "version_info_btn"):
+            self.version_info_btn.config(text=lang_map["版本"])
+        self.update_speed_tooltip()
+        for tooltip_attr, key in (
+            ("repeat_tooltip", "重複次數提示"),
+            ("repeat_time_tooltip", "執行時間提示"),
+            ("repeat_interval_tooltip", "重複間隔提示"),
+            ("random_interval_tooltip", "隨機間隔提示"),
+        ):
+            tooltip = getattr(self, tooltip_attr, None)
+            if tooltip:
+                tooltip.text = lang_map[key]
         self.script_menu_label.config(text=lang_map["腳本"])
         self.save_script_btn_text.set(lang_map["儲存"])
         # 腳本設定區按鈕
@@ -3018,7 +3271,7 @@ class RecorderApp(tb.Window):
         if hasattr(self, 'merge_btn'):
             self.merge_btn.config(text=lang_map["合併腳本"])
         if hasattr(self, 'select_target_btn'):
-            self.select_target_btn.config(text=lang_map["選擇視窗"])
+            self.select_target_btn.config(text=lang_map["選擇視窗"], width=7 if lang == "繁體中文" else 0)
         if hasattr(self, 'mouse_mode_check'):
             self.mouse_mode_check.config(text=lang_map["滑鼠模式"])
         if hasattr(self, 'hotkey_capture_label'):
@@ -3041,9 +3294,22 @@ class RecorderApp(tb.Window):
             self.random_interval_check.config(text=lang_map["隨機"])
         if hasattr(self, 'main_auto_mini_check'):
             self.main_auto_mini_check.config(text=lang_map["自動切換"])
+            self.main_auto_mini_check.tooltip.text = lang_map["\u52fe\u9078\u6642\uff0c\u7a0b\u5f0f\u9304\u88fd/\u57f7\u884c\u5c07\u81ea\u52d5\u8f49\u63db"]
         if hasattr(self, 'page_buttons'):
             for button, label_key in zip(self.page_buttons, ("日誌顯示", "腳本設定", "指令編輯器")):
                 button.config(text=lang_map[label_key])
+
+        if hasattr(self, "hide_to_tray_check"):
+            self.hide_to_tray_check.config(text=lang_map["隱藏"])
+            self.hide_to_tray_check.tooltip.text = lang_map["\u52fe\u9078\u5f8c\u6700\u5c0f\u5316\u5c07\u96b1\u85cf\u81f3\u7cfb\u7d71\u5323"]
+        if hasattr(self, "mini_auto_check"):
+            self.mini_auto_check.config(text=lang_map["自動切換"])
+        if hasattr(self, "track_mode_btn") and hasattr(self, "track_mode_var"):
+            track_key = "腳本動態" if self.track_mode_var.get() else "日誌動態"
+            self.track_mode_btn.config(text=lang_map[track_key])
+        self.clear_log_btn.config(text=lang_map["清除日誌"])
+        if hasattr(self, "pl_title_label"):
+            self.pl_title_label.config(text=lang_map["群組播放佇列"])
 
         # ====== 更新群組播放佇列 UI 多語系 ======
         if hasattr(self, 'pl_load_btn'):
@@ -3054,12 +3320,24 @@ class RecorderApp(tb.Window):
             self.pl_toggle_btn.config(text=lang_map["暫停"])
         if hasattr(self, 'pl_save_btn'):
             self.pl_save_btn.config(text=lang_map.get("儲存組合", "儲存組合"))
-        if hasattr(self, 'pl_shuffle_btn'):
+        if hasattr(self, 'pl_sync_btn'):
             self.pl_sync_btn.config(text=lang_map.get("同步", "同步"))
         if hasattr(self, 'schedule_btn'):
             self.schedule_btn.config(text=lang_map.get("定時", "排程"))
         if hasattr(self, 'img_threshold_label'):
             self.img_threshold_label.config(text=lang_map.get("腳本容錯設定", "腳本容錯設定"))
+            choices = self._threshold_choices()
+            self.img_threshold_combo.configure(values=choices, width=max(map(len, choices)))
+            value = self.img_threshold_var.get().split(" ", 1)[0]
+            self._is_updating_threshold = True
+            try:
+                self.img_threshold_var.set(next((item for item in choices if item.split(" ", 1)[0] == value), value))
+            finally:
+                self._is_updating_threshold = False
+            by_value = {choice.split(" ", 1)[0]: choice for choice in choices}
+            for row in self.script_treeview.get_children():
+                shown = self.script_treeview.set(row, "threshold")
+                self.script_treeview.set(row, "threshold", by_value.get(shown.split(" ", 1)[0], shown))
             
         # 更新 Treeview 中的 "容錯率" 欄位標題
         if hasattr(self, 'script_treeview'):
@@ -3072,8 +3350,14 @@ class RecorderApp(tb.Window):
             except Exception:
                 pass
 
-        self.user_config["language"] = lang
-        self.save_config()
+        self.window_target_btn.configure(text=lang_map["指定視窗"])
+        for button in (self.set_hotkey_btn, self.open_dir_btn, self.del_script_btn,
+                       self.schedule_btn, self.merge_btn, self.window_target_btn):
+            button.configure(width=0)
+        for button in (self.main_auto_mini_check, self.hide_to_tray_check):
+            button.master.configure(width=button.winfo_reqwidth() + 2)
+        self.refresh_script_list()
+        self._schedule_main_layout()
         self.update_idletasks()
 
     def log(self, msg):
@@ -3172,7 +3456,17 @@ class RecorderApp(tb.Window):
     def _is_playlist_selected(self):
         script_var = getattr(self, "script_var", None)
         script = script_var.get() if script_var else ""
-        return "群組" in script
+        return "群組" in script or script in self._playlist_labels()
+
+    @staticmethod
+    def _playlist_labels():
+        return {"[ Group Play Queue ]", *(f"[ {labels['群組播放佇列']} ]" for labels in LANG_MAP.values())}
+
+    @staticmethod
+    def _is_script_placeholder(name):
+        return not name or name == "腳本選單" or any(
+            name == labels["腳本選單:"] for labels in LANG_MAP.values()
+        )
 
     def _current_playlist_script_path(self):
         items = getattr(self, "playlist_data", [])
@@ -3333,7 +3627,11 @@ class RecorderApp(tb.Window):
         else:
             current = 0
 
-        if total <= 0 or (self.playing and not getattr(self, '_is_playlist_playing', False) and getattr(self, '_repeat_time_limit', 0)):
+        if total <= 0 or (
+            self.playing
+            and not getattr(self, '_is_playlist_playing', False)
+            and (getattr(self, '_repeat_time_limit', 0) or self.stop_condition_var.get() == "time")
+        ):
             total = "∞"
         self.repeat_count_label.config(text=f"{current}/{total}")
 
@@ -3343,6 +3641,9 @@ class RecorderApp(tb.Window):
         if self.playing:
             # 檢查 core_recorder 是否仍在播放
             if not getattr(self.core_recorder, 'playing', False):
+                if getattr(self.core_recorder, "_background_button_failed", False):
+                    self.stop_all()
+                    return
                 if self._is_playlist_playing:
                     repeats = getattr(self, '_current_pl_repeats', 1)
                     count = getattr(self, '_current_pl_repeat_count', 1)
@@ -3388,7 +3689,8 @@ class RecorderApp(tb.Window):
                     self.log(f"[{format_time(time.time())}] 執行完成")
                     
                     # 釋放所有可能卡住的修飾鍵
-                    self._release_all_modifiers()
+                    if not getattr(self.core_recorder, "_background_only_playback", False):
+                        self._release_all_modifiers()
                     
                     self.update_time_label(0)
                     self.update_countdown_label(0)
@@ -3443,6 +3745,16 @@ class RecorderApp(tb.Window):
             
             # 計算單次剩餘時間（邏輯時間）
             remain = max(0, script_duration - elapsed)
+            time_cycle_phase = getattr(self.core_recorder, "_time_cycle_phase", None)
+            time_cycle_deadline = getattr(self.core_recorder, "_time_cycle_deadline", None)
+            time_cycle_display_remaining = _time_cycle_display_remaining(
+                time_cycle_phase,
+                time_cycle_deadline,
+                self._time_cycle_interval,
+                time.monotonic(),
+            )
+            if time_cycle_display_remaining is not None:
+                remain = time_cycle_display_remaining[0]
             self.update_countdown_label(remain)
             
             # 計算總運作剩餘時間
@@ -3457,6 +3769,8 @@ class RecorderApp(tb.Window):
                         float('inf') if playlist_total == float('inf')
                         else max(0, playlist_total - (time.time() - playlist_start))
                     )
+                elif time_cycle_display_remaining is not None:
+                    total_remain = time_cycle_display_remaining[1]
                 elif self._total_play_time == float('inf'):
                     total_remain = float('inf')
                 elif self._repeat_time_limit:
@@ -3490,7 +3804,8 @@ class RecorderApp(tb.Window):
             
             # ====== 自動重新綁定目標視窗（hwnd 失效檢查） ======
             # 每 5 秒檢查一次目標視窗是否仍然有效，若失效則自動重新綁定
-            if self.target_hwnd and self.target_title:
+            if (self.target_hwnd and self.target_title
+                    and not getattr(self.core_recorder, "_background_only_playback", False)):
                 _hwnd_check_interval = 50  # 100ms * 50 = 5000ms
                 if not hasattr(self, '_hwnd_check_counter'):
                     self._hwnd_check_counter = 0
@@ -3792,7 +4107,8 @@ class RecorderApp(tb.Window):
             self.update_time_label(0)
             self.update_countdown_label(0)
             self.update_total_time_label(0)
-            self._release_all_modifiers()
+            if getattr(self, "_playlist_used_foreground", True):
+                self._release_all_modifiers()
             return False
             
         self._current_pl_index = found_idx
@@ -3910,7 +4226,7 @@ class RecorderApp(tb.Window):
         )
         dont_prompt = tb.Checkbutton(
             panel,
-            text="不再提示",
+            text=self._ui("不再提示"),
             variable=dont_prompt_var,
             bootstyle="round-toggle",
         )
@@ -3959,8 +4275,7 @@ class RecorderApp(tb.Window):
             self.log("[錯誤] 播放器尚未初始化，請先安裝 requirements.txt 的依賴並重新啟動程式。")
             return
 
-        script_val = self.script_var.get()
-        is_group_selected = ("[ 群組播放佇列 ]" in script_val or "群組" in script_val)
+        is_group_selected = self._is_playlist_selected()
         has_enabled_pl = any(item.get('enabled', True) for item in self.playlist_data)
         
         if is_group_selected and has_enabled_pl:
@@ -3969,6 +4284,7 @@ class RecorderApp(tb.Window):
             self._sync_action_button_states()
             self._update_pause_button_label()
             self._current_pl_index = -1
+            self._playlist_used_foreground = False
             try:
                 self._global_pl_repeats = int(self.repeat_var.get())
                 if self._global_pl_repeats == 0: self._global_pl_repeats = -1
@@ -3993,9 +4309,6 @@ class RecorderApp(tb.Window):
             except Exception:
                 pass
             
-            if self.auto_mini_var.get() and not self.mini_mode_on:
-                self.toggle_mini_mode()
-                
             self.playback_offset_x = 0
             self.playback_offset_y = 0
             
@@ -4007,7 +4320,8 @@ class RecorderApp(tb.Window):
             return
         
         # 自動切換到 MiniMode（如果勾選）
-        if self.auto_mini_var.get() and not self.mini_mode_on:
+        background_only = is_background_only(self.events)
+        if not background_only and self.auto_mini_var.get() and not self.mini_mode_on:
             self.toggle_mini_mode()
         
         # 初始化座標偏移量（用於相對座標執行）
@@ -4015,7 +4329,7 @@ class RecorderApp(tb.Window):
         self.playback_offset_y = 0
         
         # 檢查視窗狀態（大小、位置、DPI、解析度）
-        if self.target_hwnd:
+        if self.target_hwnd and not background_only:
             try:
                 
                 # 獲取當前視窗資訊
@@ -4069,6 +4383,10 @@ class RecorderApp(tb.Window):
     
     def _continue_play_record(self):
         """實際執行執行的內部方法（支援智能縮放）"""
+        if self._is_playlist_playing and not is_background_only(self.events):
+            self._playlist_used_foreground = True
+            if self.auto_mini_var.get() and not self.mini_mode_on:
+                self.toggle_mini_mode()
         if not getattr(self, "_play_start_sound_sent", False):
             self._play_status_sound("run")
             self._play_start_sound_sent = True
@@ -4163,24 +4481,39 @@ class RecorderApp(tb.Window):
 
         repeat_time_sec = self._parse_time_to_seconds(self.repeat_time_var.get())
         repeat_interval_sec = self._parse_time_to_seconds(self.repeat_interval_var.get())
-        self._repeat_time_limit = repeat_time_sec if repeat_time_sec > 0 else None
+        stop_condition = self.stop_condition_var.get()
 
         try:
             repeat = int(self.repeat_var.get())
         except:
             repeat = 1
-        
+
+        repeat_time_cycle = stop_condition == "time" or (
+            stop_condition == "repeat" and repeat == 0 and repeat_time_sec > 0
+        )
+        core_repeat_time_limit = repeat_time_sec if repeat_time_cycle else None
+        self._repeat_time_limit = None
+
+        if stop_condition == "time" and repeat_time_sec <= 0:
+            messagebox.showwarning(
+                "\u505c\u6b62\u689d\u4ef6",
+                "\u8acb\u5148\u8a2d\u5b9a\u5927\u65bc 0 \u7684\u57f7\u884c\u6642\u9593\u3002",
+                parent=self,
+            )
+            return
+
         # 重複次數 = 0 表示無限重複，傳入 -1 給 core_recorder
-        try:
-            repeat = int(self.repeat_var.get())
-        except:
-            repeat = 1
+        if repeat_time_cycle:
+            repeat = 0
 
         # 若是群組播放，將重複次數交由群組管理，這裡強制為 1 次
         if getattr(self, '_is_playlist_playing', False):
             repeat = 1
+            repeat_time_cycle = False
+            core_repeat_time_limit = None
             self._repeat_time_limit = None
             repeat_interval_sec = 0
+        self._time_cycle_interval = repeat_interval_sec if repeat_time_cycle else 0.0
 
         if repeat == 0:
             repeat = -1  # 無限重複
@@ -4190,7 +4523,9 @@ class RecorderApp(tb.Window):
 
         # 計算總運作時間
         single_time = (self.events[-1]['time'] - self.events[0]['time']) / self.speed if self.events else 0
-        if repeat == -1:
+        if repeat_time_cycle:
+            total_time = repeat_time_sec + repeat_interval_sec
+        elif repeat == -1:
             # 無限重複模式
             total_time = float('inf') if not self._repeat_time_limit else self._repeat_time_limit
         elif self._repeat_time_limit and repeat > 0:
@@ -4264,9 +4599,10 @@ class RecorderApp(tb.Window):
         success = self.core_recorder.play(
             speed=self.speed,
             repeat=repeat,
-            repeat_time_limit=self._repeat_time_limit,
+            repeat_time_limit=core_repeat_time_limit,
             repeat_interval=repeat_interval_sec,
-            on_event=on_event
+            on_event=on_event,
+            repeat_time_cycle=repeat_time_cycle,
         )
 
         if success:
@@ -4335,7 +4671,8 @@ class RecorderApp(tb.Window):
             
             # 釋放所有可能卡住的修飾鍵
             try:
-                self._release_all_modifiers()
+                if not getattr(self.core_recorder, "_background_only_playback", False):
+                    self._release_all_modifiers()
             except Exception as e:
                 self.log(f"[警告] 釋放修飾鍵時發生錯誤: {e}")
         
@@ -5097,7 +5434,7 @@ class RecorderApp(tb.Window):
         self.user_config["skin"] = current_theme
         # 確保儲存時加上副檔名
         script_name = self.script_var.get()
-        if script_name == "腳本選單":
+        if self._is_script_placeholder(script_name) or script_name in self._playlist_labels():
             script_name = self.user_config.get("last_script", "")
         elif script_name and not script_name.endswith('.json'):
             script_name = script_name + '.json'
@@ -5169,7 +5506,8 @@ class RecorderApp(tb.Window):
 
     def open_sound_settings(self):
         dialog = tk.Toplevel(self)
-        dialog.title("音效設定")
+        lang_map = LANG_MAP.get(self.language_var.get(), LANG_MAP["繁體中文"])
+        dialog.title(lang_map["音效設定"])
         dialog.resizable(False, False)
         dialog.transient(self)
         dialog.grab_set()
@@ -5206,7 +5544,7 @@ class RecorderApp(tb.Window):
         for row, (category, label_text) in enumerate(categories):
             tk.Label(
                 content,
-                text=label_text,
+                text=lang_map[label_text],
                 width=8,
                 anchor="w",
                 bg=MIMIC_COLORS["background"],
@@ -5215,7 +5553,7 @@ class RecorderApp(tb.Window):
             ).grid(row=row, column=0, sticky="w", padx=(0, 4), pady=2)
             enabled_var = tk.BooleanVar(value=pending_enabled[category])
             enabled_vars[category] = enabled_var
-            tb.Checkbutton(content, text="啟用", variable=enabled_var).grid(
+            tb.Checkbutton(content, text=lang_map["啟用"], variable=enabled_var).grid(
                 row=row, column=1, sticky="w", padx=(0, 4), pady=2
             )
             path_var = tk.StringVar(value=pending_paths.get(category, ""))
@@ -5227,7 +5565,7 @@ class RecorderApp(tb.Window):
                 selected = filedialog.askopenfilename(
                     parent=dialog,
                     title=f"選擇{dict(categories)[selected_category]}提示音",
-                    filetypes=[("WAV 音效", "*.wav")],
+                    filetypes=[(f"WAV {lang_map['音效']}", "*.wav")],
                 )
                 if selected:
                     pending_paths[selected_category] = selected
@@ -5244,13 +5582,13 @@ class RecorderApp(tb.Window):
                 pending_paths.pop(selected_category, None)
                 selected_var.set("")
 
-            tb.Button(content, text="選擇", width=5, command=choose_file).grid(
+            tb.Button(content, text=lang_map["選擇"], width=5, command=choose_file).grid(
                 row=row, column=3, padx=(0, 2), pady=2
             )
-            tb.Button(content, text="預聽", width=5, command=preview_file).grid(
+            tb.Button(content, text=lang_map["預聽"], width=5, command=preview_file).grid(
                 row=row, column=4, padx=(0, 2), pady=2
             )
-            tb.Button(content, text="預設", width=5, command=reset_file).grid(
+            tb.Button(content, text=lang_map["預設"], width=5, command=reset_file).grid(
                 row=row, column=5, pady=2
             )
 
@@ -5263,8 +5601,8 @@ class RecorderApp(tb.Window):
                 sound_path = path_var.get().strip()
                 if sound_path and not os.path.isfile(sound_path):
                     messagebox.showwarning(
-                        "音效設定",
-                        f"找不到音效檔案：\n{sound_path}",
+                        lang_map["音效設定"],
+                        f"{lang_map['無法開啟檔案']}:\n{sound_path}",
                         parent=dialog,
                     )
                     return
@@ -5280,8 +5618,8 @@ class RecorderApp(tb.Window):
             save_user_config(self.user_config)
             dialog.destroy()
 
-        tb.Button(button_row, text="儲存", width=8, bootstyle="success", command=save_sound_settings).pack(side="right", padx=(3, 0))
-        tb.Button(button_row, text="取消", width=8, bootstyle="secondary", command=dialog.destroy).pack(side="right")
+        tb.Button(button_row, text=lang_map["儲存"], width=8, bootstyle="success", command=save_sound_settings).pack(side="right", padx=(3, 0))
+        tb.Button(button_row, text=lang_map["取消"], width=8, bootstyle="secondary", command=dialog.destroy).pack(side="right")
 
         dialog.update_idletasks()
         dialog_width = max(720, content.winfo_reqwidth() + 2)
@@ -5289,6 +5627,122 @@ class RecorderApp(tb.Window):
         x = (dialog.winfo_screenwidth() - dialog_width) // 2
         y = (dialog.winfo_screenheight() - dialog_height) // 2
         dialog.geometry(f"{dialog_width}x{dialog_height}+{x}+{y}")
+
+    def open_stop_condition_settings(self):
+        dialog = tk.Toplevel(self)
+        lang_map = LANG_MAP.get(self.language_var.get(), LANG_MAP["繁體中文"])
+        dialog.withdraw()
+        dialog.title(lang_map["停止條件"])
+        dialog.resizable(False, False)
+        dialog.transient(self)
+        set_window_icon(dialog)
+
+        panel = tk.Frame(
+            dialog,
+            bg=MIMIC_COLORS["background"],
+            highlightbackground=self.parameter_border,
+            highlightthickness=1,
+            bd=0,
+        )
+        panel.pack(fill="both", expand=True, padx=1, pady=1)
+        content = tb.Frame(panel, padding=(9, 7))
+        content.pack(fill="both", expand=True)
+        tk.Label(
+            content,
+            text=f"{lang_map['停止條件']}:",
+            bg=MIMIC_COLORS["background"],
+            fg=MIMIC_COLORS["foreground"],
+            font=font_tuple(9),
+        ).grid(row=0, column=0, rowspan=2, sticky="nw", padx=(0, 8), pady=(3, 0))
+
+        modes = (
+            ("time", lang_map["依照執行時間"]),
+            ("repeat", lang_map["依照重複次數"]),
+        )
+        selected_mode = self.stop_condition_var.get()
+        if selected_mode not in ("time", "repeat"):
+            selected_mode = "time"
+        mode_vars = {
+            mode: tk.BooleanVar(value=mode == selected_mode)
+            for mode, _ in modes
+        }
+
+        def select_mode(mode):
+            if not mode_vars[mode].get():
+                mode_vars[mode].set(True)
+            for other_mode, variable in mode_vars.items():
+                if other_mode != mode:
+                    variable.set(False)
+
+        for row, (mode, label) in enumerate(modes):
+            tb.Checkbutton(
+                content,
+                text=label,
+                variable=mode_vars[mode],
+                command=lambda selected=mode: select_mode(selected),
+            ).grid(row=row, column=1, sticky="w", pady=2)
+
+        def confirm():
+            selected = next(
+                mode for mode, variable in mode_vars.items()
+                if variable.get()
+            )
+            try:
+                self._save_stop_condition_to_current_script(selected)
+            except Exception as exc:
+                self.log(f"{lang_map['停止條件']}: {exc}")
+                messagebox.showerror(
+                    lang_map["錯誤"],
+                    str(exc),
+                    parent=dialog,
+                )
+                return
+            self.stop_condition_var.set(selected)
+            if selected == "time":
+                self.update_total_time_label(
+                    self._parse_time_to_seconds(self.repeat_time_var.get())
+                )
+            else:
+                self._update_selected_total_time()
+            dialog.destroy()
+
+        tb.Button(
+            content,
+            text=lang_map["確定"],
+            width=6,
+            bootstyle="primary",
+            command=confirm,
+        ).grid(row=0, column=2, rowspan=2, sticky="ns", padx=(12, 0))
+
+        def keep_dialog_inside_parent(event=None):
+            if event is not None and event.widget is not self:
+                return
+            if not dialog.winfo_exists():
+                return
+            self.update_idletasks()
+            dialog.update_idletasks()
+            parent_width = max(1, self.winfo_width() - 2)
+            parent_height = max(1, self.winfo_height() - 2)
+            dialog_width = min(content.winfo_reqwidth() + 2, parent_width)
+            dialog_height = min(content.winfo_reqheight() + 2, parent_height)
+            x = self.winfo_rootx() + max(0, (parent_width - dialog_width) // 2)
+            y = self.winfo_rooty() + max(0, (parent_height - dialog_height) // 2)
+            dialog.geometry(f"{dialog_width}x{dialog_height}+{x}+{y}")
+
+        configure_binding = self.bind("<Configure>", keep_dialog_inside_parent, add="+")
+        dialog.bind(
+            "<Destroy>",
+            lambda event: self.unbind("<Configure>", configure_binding)
+            if event.widget is dialog and configure_binding else None,
+            add="+",
+        )
+        keep_dialog_inside_parent()
+        dialog.deiconify()
+        dialog.wait_visibility()
+        keep_dialog_inside_parent()
+        dialog.lift(self)
+        dialog.grab_set()
+        dialog.focus_force()
 
     def auto_save_script(self):
         try:
@@ -5298,6 +5752,7 @@ class RecorderApp(tb.Window):
                 "repeat": self.repeat_var.get(),
                 "repeat_time": self.repeat_time_var.get(),
                 "repeat_interval": self.repeat_interval_var.get(),
+                "stop_condition": self.stop_condition_var.get(),
                 "random_interval": self.random_interval_var.get()
             }
             # 儲存完整的視窗資訊（包含 DPI、解析度等）
@@ -5390,6 +5845,8 @@ class RecorderApp(tb.Window):
                     self.log(f"警告: {time_var_name}格式無效,使用預設值 {default}: {e}")
                     settings[time_var_name.replace("重複", "repeat_").replace("時間", "time").replace("間隔", "interval")] = default
             
+            settings["stop_condition"] = self.stop_condition_var.get()
+
             # 隨機間隔
             try:
                 settings["random_interval"] = bool(self.random_interval_var.get())
@@ -5446,11 +5903,11 @@ class RecorderApp(tb.Window):
     def on_script_selected(self, event=None):
         """載入選中的腳本及其設定"""
         script = self.script_var.get()
-        if not script or not script.strip() or script == "腳本選單":
+        if self._is_script_placeholder(script) or not script.strip():
             return
             
         # 根據是否選取群組相關選項來切換開始錄製按鈕狀態
-        if "[ 群組播放佇列 ]" in script or "群組" in script:
+        if self._is_playlist_selected():
             try:
                 self.btn_start.config(state="disabled")
             except Exception:
@@ -5461,7 +5918,7 @@ class RecorderApp(tb.Window):
             except Exception:
                 pass
                 
-        if script == "[ 群組播放佇列 ]":
+        if script in self._playlist_labels():
             self._reset_target_window_state()
             self.show_page(0)
             self._update_playlist_total_time()
@@ -5523,6 +5980,7 @@ class RecorderApp(tb.Window):
             self.repeat_var.set(settings.get("repeat", "1"))
             self.repeat_time_var.set(settings.get("repeat_time", "00:00:00"))
             self.repeat_interval_var.set(settings.get("repeat_interval", "00:00:00"))
+            self._load_stop_condition(settings)
             try:
                 self.random_interval_var.set(settings.get("random_interval", False))
             except Exception:
@@ -5664,6 +6122,7 @@ class RecorderApp(tb.Window):
                         self.repeat_var.set(settings.get("repeat", "1"))
                         self.repeat_time_var.set(settings.get("repeat_time", "00:00:00"))
                         self.repeat_interval_var.set(settings.get("repeat_interval", "00:00:00"))
+                        self._load_stop_condition(settings)
                         self.random_interval_var.set(settings.get("random_interval", False))
                         self.script_path = script_path
                         self._reset_target_window_state()
@@ -5710,7 +6169,7 @@ class RecorderApp(tb.Window):
     def rename_script(self):
         old_name = self.script_var.get()
         new_name = self.rename_var.get().strip()
-        if not old_name or old_name == "腳本選單" or not new_name:
+        if self._is_script_placeholder(old_name) or old_name in self._playlist_labels() or not new_name:
             self.log(f"[{format_time(time.time())}] 請選擇腳本並輸入新名稱。")
             return
         
@@ -5769,7 +6228,7 @@ class RecorderApp(tb.Window):
         info_frame.pack(fill="x")
         info_label = tb.Label(
             info_frame, 
-            text=" 選擇要合併的腳本，按順序執行（可重複添加同一腳本，點兩下設定延遲）",
+            text=" " + self._ui("選擇要合併的腳本，按順序執行（可重複添加同一腳本，點兩下設定延遲）"),
             font=("微軟正黑體", 10),
             wraplength=800
         )
@@ -5874,7 +6333,7 @@ class RecorderApp(tb.Window):
             frame.pack(fill="both", expand=True)
             
             tb.Label(frame, text=f"腳本：{script_name} (#{index+1})", font=("微軟正黑體", 10, "bold")).pack(pady=(0, 10))
-            tb.Label(frame, text="延遲執行秒數：", font=("微軟正黑體", 10)).pack()
+            tb.Label(frame, text=self._ui("延遲執行秒數："), font=("微軟正黑體", 10)).pack()
             
             #  從 merge_data_list 讀取延遲
             current_delay = self.merge_data_list[index]["delay"] if index < len(self.merge_data_list) else 0
@@ -5913,8 +6372,8 @@ class RecorderApp(tb.Window):
             
             btn_frame = tb.Frame(frame)
             btn_frame.pack(pady=10)
-            tb.Button(btn_frame, text="確定", command=save_delay, width=8, bootstyle=SUCCESS).pack(side="left", padx=5)
-            tb.Button(btn_frame, text="取消", command=delay_win.destroy, width=8, bootstyle=SECONDARY).pack(side="left", padx=5)
+            tb.Button(btn_frame, text=self._ui("確定"), command=save_delay, width=8, bootstyle=SUCCESS).pack(side="left", padx=5)
+            tb.Button(btn_frame, text=self._ui("取消"), command=delay_win.destroy, width=8, bootstyle=SECONDARY).pack(side="left", padx=5)
             
             # Enter 鍵確認
             delay_entry.bind("<Return>", lambda e: save_delay())
@@ -5937,16 +6396,16 @@ class RecorderApp(tb.Window):
         remove_btn = tb.Button(middle_frame, text=lang_map.get("移除", "移除"), command=remove_from_merge, width=10, bootstyle="danger-outline")
         remove_btn.pack(pady=3)
         
-        up_btn = tb.Button(middle_frame, text="上移", command=move_up, width=10, bootstyle="info-outline")
+        up_btn = tb.Button(middle_frame, text=self._ui("上移"), command=move_up, width=10, bootstyle="info-outline")
         up_btn.pack(pady=(8, 3))
         
-        down_btn = tb.Button(middle_frame, text="下移", command=move_down, width=10, bootstyle="info-outline")
+        down_btn = tb.Button(middle_frame, text=self._ui("下移"), command=move_down, width=10, bootstyle="info-outline")
         down_btn.pack(pady=3)
 
         # 合併列表（右側）
         right_frame = tk.Frame(main_content, bg="#252526", highlightbackground="#55575a", highlightthickness=1, bd=0)
         right_frame.pack(side="left", fill="both", expand=True, padx=(4, 0))
-        tb.Label(right_frame, text="待合併腳本（執行順序）", font=("微軟正黑體", 9, "bold")).pack(anchor="w", padx=7, pady=(5, 1))
+        tb.Label(right_frame, text=self._ui("待合併腳本（執行順序）"), font=("微軟正黑體", 9, "bold")).pack(anchor="w", padx=7, pady=(5, 1))
         merge_list = tk.Listbox(
             right_frame, height=12, selectmode=tk.EXTENDED, font=("微軟正黑體", 10),
             bg="#1e1e1e", fg="#d0d0d0", selectbackground="#34536f", selectforeground="#ffffff",
@@ -5959,7 +6418,7 @@ class RecorderApp(tb.Window):
         bottom_frame = tk.Frame(merge_win, highlightbackground="#55575a", highlightthickness=1, bd=0, padx=9, pady=7)
         bottom_frame.pack(fill="x", padx=8, pady=(4, 8))
         
-        tb.Label(bottom_frame, text="合併名稱：", 
+        tb.Label(bottom_frame, text=self._ui("合併名稱："),
                 font=("微軟正黑體", 10)).grid(row=0, column=0, sticky="w", padx=(0, 8))
         
         new_name_var = tk.StringVar(value="merged_script")
@@ -6354,7 +6813,7 @@ class RecorderApp(tb.Window):
         )
         btn_frame.pack(fill="x", pady=(5, 0))
         tb.Button(
-            btn_frame, text="儲存", command=save_and_apply, width=15,
+            btn_frame, text=self._ui("儲存"), command=save_and_apply, width=15,
             bootstyle="success-outline"
         ).pack(pady=1)
 
@@ -6476,8 +6935,7 @@ class RecorderApp(tb.Window):
                 
         # 執行原本的回調
         if callable(callback):
-            # self.log(f"[快捷鍵觸發] {hotkey}")
-            callback()
+            self.after(0, callback)
 
     def _handle_script_hotkey_wrapper(self, hotkey, script_name):
         """封裝腳本熱鍵回調，加入實體按鍵驗證"""
@@ -6488,8 +6946,10 @@ class RecorderApp(tb.Window):
         if not self._is_physically_triggered(hotkey):
             return
         
-        self.log(f"[腳本熱鍵觸發] {hotkey} -> {script_name}")
-        self._play_script_by_hotkey(script_name)
+        self.after(0, lambda: (
+            self.log(f"[腳本熱鍵觸發] {hotkey} -> {script_name}"),
+            self._play_script_by_hotkey(script_name),
+        ))
 
     def _register_hotkeys(self):
         """
@@ -6548,7 +7008,7 @@ class RecorderApp(tb.Window):
                     self._hotkey_handlers[key] = handler
                     
                     if self._is_first_run:
-                        self.log(f"已註冊快捷鍵: {hotkey} → {key}")
+                        self.log(self._ui("已註冊快捷鍵: {hotkey} → {action}").format(hotkey=hotkey, action=key))
                     break  # 成功則跳出重試迴圈
                 except Exception as ex:
                     if attempt == max_retries - 1:  # 最後一次嘗試
@@ -6558,7 +7018,7 @@ class RecorderApp(tb.Window):
         
         # 提示：首次運行後不再顯示註冊訊息
         if self._is_first_run:
-            self.log(" 系統快捷鍵註冊完成（錄製時仍然有效）")
+            self.log(self._ui("系統快捷鍵已就緒（錄製時仍然有效）"))
         
         #  記錄註冊時間（用於健康檢查）
         self._last_hotkey_register_time = time.time()
@@ -6716,6 +7176,7 @@ class RecorderApp(tb.Window):
             self.repeat_var.set(settings.get("repeat", "1"))
             self.repeat_time_var.set(settings.get("repeat_time", "00:00:00"))
             self.repeat_interval_var.set(settings.get("repeat_interval", "00:00:00"))
+            self._load_stop_condition(settings)
             self.random_interval_var.set(settings.get("random_interval", False))
             
             # 更新腳本選單顯示
@@ -6877,15 +7338,19 @@ class RecorderApp(tb.Window):
             os.makedirs(self.script_dir)
         scripts = [f for f in os.listdir(self.script_dir) if f.endswith('.json')]
         # 顯示時去除副檔名，但實際儲存時仍使用完整檔名
-        display_scripts = ["腳本選單", "[ 群組播放佇列 ]"] + [os.path.splitext(f)[0] for f in scripts]
+        labels = get_lang_map(self.actual_language)
+        placeholder = "腳本選單" if self.actual_language == "繁體中文" else labels["腳本選單:"]
+        group = f"[ {labels['群組播放佇列']} ]"
+        display_scripts = [placeholder, group] + [os.path.splitext(f)[0] for f in scripts]
         self.script_combo['values'] = display_scripts
         
         # 若目前選擇的腳本不存在，則清空
         current = self.script_var.get()
-        if current in {"", "腳本選單"}:
-            self.script_var.set("腳本選單")
+        if self._is_script_placeholder(current):
+            self.script_var.set(placeholder)
             return
-        if current == "[ 群組播放佇列 ]":
+        if current in self._playlist_labels():
+            self.script_var.set(group)
             return
         if current.endswith('.json'):
             current_display = os.path.splitext(current)[0]
@@ -6932,10 +7397,7 @@ class RecorderApp(tb.Window):
                             if "image_recognition_threshold" in data["settings"]:
                                 th_val = data["settings"]["image_recognition_threshold"]
                                 # 找對應文字
-                                thresholds = [
-                                    "0.6 (極度寬鬆)", "0.65", "0.7 (預設較寬鬆)", "0.75", 
-                                    "0.8 (建議值)", "0.85", "0.9 (嚴格)", "0.95 (極為嚴格)"
-                                ]
+                                thresholds = self._threshold_choices()
                                 for opt in thresholds:
                                     if opt.startswith(str(th_val)):
                                         threshold = opt
@@ -7016,6 +7478,7 @@ class RecorderApp(tb.Window):
                     self.repeat_var.set(data["settings"].get("repeat", "1"))
                     self.repeat_time_var.set(data["settings"].get("repeat_time", "00:00:00"))
                     self.repeat_interval_var.set(data["settings"].get("repeat_interval", "00:00:00"))
+                    self._load_stop_condition(data["settings"])
                     self.random_interval_var.set(data["settings"].get("random_interval", False))
                     
                     # 載入容錯率並更新 combobox（避免觸發儲存事件）
@@ -7023,10 +7486,7 @@ class RecorderApp(tb.Window):
                     self._is_updating_threshold = True
                     found_th = False
                     if th_val > 0:
-                        thresholds = [
-                            "0.6 (極度寬鬆)", "0.65", "0.7 (預設較寬鬆)", "0.75", 
-                            "0.8 (建議值)", "0.85", "0.9 (嚴格)", "0.95 (極為嚴格)"
-                        ]
+                        thresholds = self._threshold_choices()
                         for opt in thresholds:
                             if opt.startswith(str(th_val)):
                                 self.img_threshold_combo.set(opt)
@@ -7102,7 +7562,8 @@ class RecorderApp(tb.Window):
                     if self.core_recorder and hasattr(self.core_recorder, "set_target_window"):
                         self.core_recorder.set_target_window(hwnd)
                     try:
-                        self.target_label.config(text=f"[目標] {title[:27]}..." if len(title) > 30 else f"[目標] {title}")
+                        short_title = title[:27] + "..." if len(title) > 30 else title
+                        self.target_label.configure(text=f"[{self._ui('目標')}] {short_title}")
                     except Exception:
                         pass
 
@@ -7361,14 +7822,14 @@ class RecorderApp(tb.Window):
 
         tb.Button(
             button_frame,
-            text="取消",
+            text=self._ui("取消"),
             bootstyle=SECONDARY,
             command=close_confirmation,
             width=10,
         ).pack(side="right", padx=(8, 0))
         tb.Button(
             button_frame,
-            text="刪除",
+            text=self._ui("刪除"),
             bootstyle=DANGER,
             command=lambda: close_confirmation(True),
             width=10,
@@ -7430,6 +7891,14 @@ class RecorderApp(tb.Window):
     def open_visual_editor(self):
         """開啟腳本編輯器"""
         try:
+            editor = getattr(self, 'visual_editor_window', None)
+            if editor is not None and editor.winfo_exists():
+                editor.deiconify()
+                editor.focus_force()
+                editor.lift()
+                self.log("[資訊] 編輯器已開啟,切換至視窗")
+                return
+
             editor_class = _load_visual_script_editor()
             
             # 獲取當前選中的腳本
@@ -7441,18 +7910,9 @@ class RecorderApp(tb.Window):
                     self.log(f"[警告] 找不到腳本檔案: {current_script}.json")
                     script_path = None
             
-            # 檢查是否已經有編輯器視窗開啟
-            if hasattr(self, 'visual_editor_window') and self.visual_editor_window and self.visual_editor_window.winfo_exists():
-                # 如果已存在，將焦點切到該視窗
-                self.visual_editor_window.focus_force()
-                self.visual_editor_window.lift()
-                self.log("[資訊] 編輯器已開啟,切換至視窗")
-            else:
-                # 建立新視窗並儲存引用
-                self.visual_editor_window = editor_class(self, script_path)
-                self.log("[資訊] 已開啟腳本編輯器")
-                #  延遲確保編輯器視窗在最上層（避免主視窗遮住編輯器）
-                self.after(100, self._ensure_editor_on_top)
+            self.visual_editor_window = editor_class(self, script_path)
+            self.log("[資訊] 已開啟腳本編輯器")
+            self.after(100, self._ensure_editor_on_top)
         except Exception as e:
             self.log(f"[錯誤] 無法開啟編輯器：{e}")
             error_detail = traceback.format_exc()
@@ -7523,7 +7983,7 @@ class RecorderApp(tb.Window):
         time_frame = tb.Frame(schedule_win)
         time_frame.pack(fill="x", padx=20, pady=10)
         
-        tb.Label(time_frame, text="執行時間：", 
+        tb.Label(time_frame, text=self._ui("執行時間："),
                 font=("Microsoft JhengHei", 11)).pack(side="left", padx=5)
         
         # 小時下拉選單
@@ -7639,11 +8099,11 @@ class RecorderApp(tb.Window):
             except Exception as e:
                 self.log(f"清除排程失敗：{e}")
         
-        tb.Button(btn_frame, text="確定", width=10, bootstyle=SUCCESS,
+        tb.Button(btn_frame, text=self._ui("確定"), width=10, bootstyle=SUCCESS,
                  command=save_schedule).pack(side="left", padx=5)
-        tb.Button(btn_frame, text="清除排程", width=10, bootstyle=WARNING,
+        tb.Button(btn_frame, text=self._ui("清除排程"), bootstyle=WARNING,
                  command=clear_schedule).pack(side="left", padx=5)
-        tb.Button(btn_frame, text="取消", width=10, bootstyle=SECONDARY,
+        tb.Button(btn_frame, text=self._ui("取消"), width=10, bootstyle=SECONDARY,
                  command=schedule_win.destroy).pack(side="left", padx=5)
 
     def _load_all_schedules(self):
@@ -7685,7 +8145,7 @@ class RecorderApp(tb.Window):
             if loaded_count > 0:
                 self.log(f" [排程系統] 已成功載入 {loaded_count} 個腳本排程")
             else:
-                self.log(" [排程系統] 未發現任何設定排程的腳本")
+                self.log(self._ui("未設定腳本排程"))
         except Exception as e:
             self.log(f"載入排程失敗: {e}")
     
@@ -7720,6 +8180,8 @@ class RecorderApp(tb.Window):
 
             if "repeat_time" in self.script_settings:
                 self.repeat_time_var.set(str(self.script_settings["repeat_time"]))
+
+            self._load_stop_condition(self.script_settings)
             
             if "random_interval" in self.script_settings:
                 self.random_interval_var.set(bool(self.script_settings["random_interval"]))
@@ -7771,7 +8233,7 @@ class RecorderApp(tb.Window):
                 self.target_title = title
                 # 更新 UI 顯示（只顯示文字，不顯示圖示）
                 short = title if len(title) <= 30 else title[:27] + "..."
-                self.target_label.config(text=f"[目標] {short}")
+                self.target_label.config(text=f"[{self._ui('目標')}] {short}")
                 self._save_target_window_to_current_script(title)
                 self.log(f"已選定目標視窗：{title} (hwnd={hwnd})")
                 self.log(" 提示：右鍵點擊視窗名稱可取消選擇")
@@ -7807,7 +8269,7 @@ class RecorderApp(tb.Window):
                     content.grid_columnconfigure(0, weight=1)
                     tb.Label(
                         content,
-                        text="目標視窗已鎖定",
+                        text=self._ui("目標視窗已鎖定"),
                         font=font_tuple(13, "bold"),
                     ).grid(row=0, column=0, sticky="w")
                     tb.Label(
@@ -7830,17 +8292,17 @@ class RecorderApp(tb.Window):
                     else: def_val = options[2]
                     
                     strategy_var = tb.StringVar(value=def_val)
-                    strategy_frame = tb.Labelframe(content, text="失去焦點時的策略", padding=10)
+                    strategy_frame = tb.Labelframe(content, text=self._ui("失去焦點時的策略"), padding=10)
                     strategy_frame.grid(row=2, column=0, sticky="ew", pady=(0, 10))
                     cb = tb.Combobox(strategy_frame, textvariable=strategy_var, values=options, state="readonly")
                     cb.pack(fill="x")
                     
-                    delay_frame = tb.Labelframe(content, text="強制切換等待時間", padding=10)
+                    delay_frame = tb.Labelframe(content, text=self._ui("強制切換等待時間"), padding=10)
                     delay_frame.grid(row=3, column=0, sticky="ew")
-                    tb.Label(delay_frame, text="等待最長時間").pack(side="left", padx=(0, 6))
+                    tb.Label(delay_frame, text=self._ui("等待最長時間")).pack(side="left", padx=(0, 6))
                     delay_var = tb.StringVar(value=str(self.user_config.get("bg_protect_delay", "2")))
                     tb.Entry(delay_frame, textvariable=delay_var, width=5, justify="center").pack(side="left")
-                    tb.Label(delay_frame, text="秒後繼續腳本").pack(side="left", padx=(6, 0))
+                    tb.Label(delay_frame, text=self._ui("秒後繼續腳本")).pack(side="left", padx=(6, 0))
                     
                     def on_confirm():
                         selected = strategy_var.get()
@@ -7863,7 +8325,7 @@ class RecorderApp(tb.Window):
                         
                     actions = tb.Frame(content)
                     actions.grid(row=4, column=0, sticky="ew", pady=(14, 0))
-                    tb.Button(actions, text="確認並套用", bootstyle="primary", command=on_confirm).pack(side="right")
+                    tb.Button(actions, text=self._ui("確認並套用"), bootstyle="primary", command=on_confirm).pack(side="right")
 
                 # 延遲一點點呼叫避免跟對話框衝突
                 self.after_idle(ask_strategy)
@@ -7898,7 +8360,7 @@ class RecorderApp(tb.Window):
 
     def _save_target_window_to_current_script(self, title):
         script = self.script_var.get().strip()
-        if not script or "群組" in script or script.startswith("["):
+        if self._is_script_placeholder(script) or self._is_playlist_selected() or script.startswith("["):
             return
         script_file = script if script.endswith(".json") else script + ".json"
         path = os.path.join(self.script_dir, script_file)
@@ -7919,7 +8381,7 @@ class RecorderApp(tb.Window):
         original_title = self.target_title
         if not show_highlight and not log:
             short_title = original_title if len(original_title) <= 30 else original_title[:27] + "..."
-            self.target_label.config(text=f"[目標] {short_title}")
+            self.target_label.config(text=f"[{self._ui('目標')}] {short_title}")
         if log:
             self.log(f"正在搜尋視窗：{original_title}")
         
@@ -8434,21 +8896,21 @@ class RecorderApp(tb.Window):
         # 重複執行次數
         frame_repeats = tb.Frame(content_frame)
         frame_repeats.pack(fill="x", pady=2)
-        tb.Label(frame_repeats, text="重複執行次數", width=15).pack(side="left")
+        tb.Label(frame_repeats, text=self._ui("重複執行次數"), width=-15).pack(side="left")
         var_repeats = tk.StringVar(value=str(item.get('repeats', 1)))
         tb.Entry(frame_repeats, textvariable=var_repeats, width=10).pack(side="left")
         
         # 每次重複間隔
         frame_interval = tb.Frame(content_frame)
         frame_interval.pack(fill="x", pady=2)
-        tb.Label(frame_interval, text="每次重複間隔 (秒):", width=15).pack(side="left")
+        tb.Label(frame_interval, text=self._ui("每次重複間隔 (秒):"), width=-15).pack(side="left")
         var_interval = tk.StringVar(value=str(item.get('repeat_interval', 0)))
         tb.Entry(frame_interval, textvariable=var_interval, width=10).pack(side="left")
         
         # 執行完畢後延遲
         frame_delay = tb.Frame(content_frame)
         frame_delay.pack(fill="x", pady=2)
-        tb.Label(frame_delay, text="執行完畢後延遲 (秒):", width=15).pack(side="left")
+        tb.Label(frame_delay, text=self._ui("執行完畢後延遲 (秒):"), width=-15).pack(side="left")
         # 為了相容舊存檔，若有 delay_after 優先，否則使用 delay
         default_delay = item.get('delay_after', item.get('delay', 0))
         var_delay = tk.StringVar(value=str(default_delay))
@@ -8481,8 +8943,8 @@ class RecorderApp(tb.Window):
                 
         btn_frame = tb.Frame(content_frame)
         btn_frame.pack(fill="x", pady=(6, 0))
-        tb.Button(btn_frame, text="儲存", bootstyle="success", command=save_config).pack(side="right", padx=5)
-        tb.Button(btn_frame, text="取消", bootstyle="secondary", command=dialog.destroy).pack(side="right")
+        tb.Button(btn_frame, text=self._ui("儲存"), bootstyle="success", command=save_config).pack(side="right", padx=5)
+        tb.Button(btn_frame, text=self._ui("取消"), bootstyle="secondary", command=dialog.destroy).pack(side="right")
 
         dialog.update_idletasks()
         dialog_width = max(450, content_frame.winfo_reqwidth() + 2)
@@ -8522,14 +8984,14 @@ class RecorderApp(tb.Window):
         main_frame = tb.Frame(dialog, padding=20)
         main_frame.pack(fill="both", expand=True)
         
-        tb.Label(main_frame, text="批次同步設定至所有腳本", font=("Microsoft JhengHei", 12, "bold"), foreground="#00aaff").pack(anchor="w", pady=(0, 15))
+        tb.Label(main_frame, text=self._ui("批次同步設定至所有腳本"), font=("Microsoft JhengHei", 12, "bold"), foreground="#00aaff").pack(anchor="w", pady=(0, 15))
         
         # 重複執行次數
         frame_repeats = tb.Frame(main_frame)
         frame_repeats.pack(fill="x", pady=5)
         var_sync_repeats = tk.BooleanVar(value=True)
         tb.Checkbutton(frame_repeats, variable=var_sync_repeats, bootstyle="round-toggle").pack(side="left", padx=(0, 10))
-        tb.Label(frame_repeats, text="重複執行次數", width=15).pack(side="left")
+        tb.Label(frame_repeats, text=self._ui("重複執行次數"), width=-15).pack(side="left")
         var_repeats = tk.StringVar(value=getattr(self, '_last_sync_repeats', "1"))
         tb.Entry(frame_repeats, textvariable=var_repeats, width=10).pack(side="left")
         
@@ -8538,7 +9000,7 @@ class RecorderApp(tb.Window):
         frame_interval.pack(fill="x", pady=5)
         var_sync_interval = tk.BooleanVar(value=True)
         tb.Checkbutton(frame_interval, variable=var_sync_interval, bootstyle="round-toggle").pack(side="left", padx=(0, 10))
-        tb.Label(frame_interval, text="每次重複間隔 (秒):", width=15).pack(side="left")
+        tb.Label(frame_interval, text=self._ui("每次重複間隔 (秒):"), width=-15).pack(side="left")
         var_interval = tk.StringVar(value=getattr(self, '_last_sync_interval', "0"))
         tb.Entry(frame_interval, textvariable=var_interval, width=10).pack(side="left")
         
@@ -8547,7 +9009,7 @@ class RecorderApp(tb.Window):
         frame_delay.pack(fill="x", pady=5)
         var_sync_delay = tk.BooleanVar(value=True)
         tb.Checkbutton(frame_delay, variable=var_sync_delay, bootstyle="round-toggle").pack(side="left", padx=(0, 10))
-        tb.Label(frame_delay, text="執行完畢後延遲 (秒):", width=15).pack(side="left")
+        tb.Label(frame_delay, text=self._ui("執行完畢後延遲 (秒):"), width=-15).pack(side="left")
         var_delay = tk.StringVar(value=getattr(self, '_last_sync_delay', "0"))
         tb.Entry(frame_delay, textvariable=var_delay, width=10).pack(side="left")
         
@@ -8582,8 +9044,8 @@ class RecorderApp(tb.Window):
                 
         btn_frame = tb.Frame(main_frame)
         btn_frame.pack(fill="x", pady=(15, 0))
-        tb.Button(btn_frame, text="儲存同步", bootstyle="success", command=save_config).pack(side="right", padx=5)
-        tb.Button(btn_frame, text="取消", bootstyle="secondary", command=dialog.destroy).pack(side="right")
+        tb.Button(btn_frame, text=self._ui("儲存同步"), bootstyle="success", command=save_config).pack(side="right", padx=5)
+        tb.Button(btn_frame, text=self._ui("取消"), bootstyle="secondary", command=dialog.destroy).pack(side="right")
 
     def skip_current_script(self):
         """跳過目前正在執行的佇列腳本，直接執行下一個"""
@@ -8624,8 +9086,12 @@ def load_user_config():
 
 def save_user_config(config):
     try:
-        with open(CONFIG_FILE, "w", encoding="utf-8") as f:
+        temp_path = CONFIG_FILE + ".tmp"
+        with open(temp_path, "w", encoding="utf-8") as f:
             json.dump(config, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temp_path, CONFIG_FILE)
     except Exception:
         pass
 

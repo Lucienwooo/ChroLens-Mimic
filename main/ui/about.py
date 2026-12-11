@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 import ttkbootstrap as tb
 
 from utils.utils import MIMIC_COLORS, apply_mimic_window_style, make_window_remember_position
+from utils.lang import ui_text
 
 
 BAHA_URL = "https://home.gamer.com.tw/artwork.php?sn=6329425"
@@ -42,8 +43,9 @@ def valid_paypal_url(url: str) -> str:
 class AboutDialog(tb.Toplevel):
     def __init__(self, parent, app_version: str):
         super().__init__(parent)
+        self._ui = lambda text: ui_text(text, getattr(parent, "actual_language", "繁體中文"))
         apply_mimic_window_style(self, parent)
-        self.title("關於 ChroLens Mimic")
+        self.title(self._ui("關於 ChroLens Mimic"))
         self.minsize(460, 700)
         self.resizable(False, False)
         parent.update_idletasks()
@@ -63,7 +65,7 @@ class AboutDialog(tb.Toplevel):
         box.pack(fill=tk.X, pady=(0, 8))
         tk.Label(
             box,
-            text=title,
+            text=self._ui(title),
             font=("Microsoft JhengHei", 10, "bold"),
             bg=MIMIC_COLORS["panel"],
             fg=MIMIC_COLORS["success"],
@@ -73,7 +75,7 @@ class AboutDialog(tb.Toplevel):
     def _text(self, parent, text: str) -> tk.Label:
         label = tk.Label(
             parent,
-            text=text,
+            text=self._ui(text),
             font=("Microsoft JhengHei", 9),
             bg=MIMIC_COLORS["panel"],
             fg=MIMIC_COLORS["muted"],
@@ -86,7 +88,7 @@ class AboutDialog(tb.Toplevel):
     def _link(self, parent, text: str, url: str, color: str, font_size: int = 9):
         label = tk.Label(
             parent,
-            text=text,
+            text=self._ui(text),
             font=("Microsoft JhengHei", font_size, "underline"),
             bg=MIMIC_COLORS["panel"],
             fg=color,
@@ -152,7 +154,7 @@ class AboutDialog(tb.Toplevel):
         ).pack(anchor=tk.W)
         tb.Button(
             main,
-            text="關閉",
+            text=self._ui("關閉"),
             command=self.destroy,
             width=8,
             bootstyle="secondary-outline",
@@ -193,7 +195,7 @@ class AboutDialog(tb.Toplevel):
             self._amount_buttons[amount] = button
         self._custom_btn = tb.Button(
             row,
-            text="自訂金額",
+            text=self._ui("自訂金額"),
             width=8,
             bootstyle="secondary-outline",
             command=lambda: self._select(None),
@@ -206,7 +208,7 @@ class AboutDialog(tb.Toplevel):
         self._amount_label = self._text(box, "")
         self._pay_btn = tb.Button(
             box,
-            text="使用 PayPal 贊助",
+            text=self._ui("使用 PayPal 贊助"),
             bootstyle="info-outline",
             command=self._open_paypal,
         )

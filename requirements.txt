@@ -17,3 +17,4 @@ rapidocr<3.10
 onnxruntime
 ddddocr
 pytesseract
+vgamepad==0.2.0

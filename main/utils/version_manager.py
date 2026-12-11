@@ -286,11 +286,11 @@ class VersionManager:
     
     def extract_update(self, zip_path: str) -> Optional[str]:
         """解壓縮更新檔案"""
+        extract_dir = None
         try:
             self.log(f"正在解壓縮: {zip_path}")
             
-            extract_dir = os.path.join(os.path.dirname(zip_path), 'extracted')
-            os.makedirs(extract_dir, exist_ok=True)
+            extract_dir = tempfile.mkdtemp(prefix="extracted-", dir=os.path.dirname(zip_path))
             
             with zipfile.ZipFile(zip_path, 'r') as zip_ref:
                 zip_ref.extractall(extract_dir)
@@ -299,218 +299,117 @@ class VersionManager:
             return extract_dir
             
         except Exception as e:
+            if extract_dir is not None:
+                shutil.rmtree(extract_dir, ignore_errors=True)
             self.log(f"解壓縮失敗: {e}")
             return None
     
     def apply_update(self, extract_dir: str, restart_after: bool = True) -> bool:
-        """
-        應用更新(使用簡單可靠的 BAT 批次腳本)
-        
-        Args:
-            extract_dir: 解壓縮目錄
-            restart_after: 是否在更新後重新啟動
-            
-        Returns:
-            是否成功創建並啟動更新腳本
-        """
+        """Prepare a complete frozen runtime before requesting application exit."""
+        stage = None
         try:
-            self.log("準備應用更新...")
-            
-            # 尋找解壓縮後的實際程式目錄
-            actual_source_dir = self._find_update_source(extract_dir)
-            if not actual_source_dir:
-                self.log("錯誤: 找不到有效的更新來源目錄")
+            source = self._find_update_source(extract_dir)
+            if not source:
+                self.log("更新套件缺少主程式或必要的執行依賴")
                 return False
-            
-            self.log(f"找到更新來源: {actual_source_dir}")
-            
-            # 創建批次更新腳本
-            bat_script = os.path.join(self.app_dir, 'update_now.bat')
-            log_path = os.path.join(self.app_dir, 'update_log.txt')
-            
-            # 先創建初始日誌
-            try:
-                with open(log_path, 'w', encoding='utf-8') as f:
-                    f.write("="*60 + "\n")
-                    f.write("ChroLens_Mimic 更新程式\n")
-                    f.write(f"時間: {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
-                    f.write("="*60 + "\n")
-                    f.write(f"來源: {actual_source_dir}\n")
-                    f.write(f"目標: {self.app_dir}\n")
-                    f.write(f"腳本: {bat_script}\n")
-                    f.write("\n")
-            except Exception as e:
-                self.log(f"警告: 無法創建日誌檔案: {e}")
-            
-            exe_path = os.path.join(self.app_dir, "ChroLens_Mimic.exe")
-            
-            # BAT 批次腳本內容 (簡單可靠,使用 robocopy)
-            script_content = f'''@echo off
-title ChroLens_Mimic 更新程式
 
-set "LOG_FILE={log_path}"
-set "SOURCE_DIR={actual_source_dir}"
-set "TARGET_DIR={self.app_dir}"
-set "EXE_PATH={exe_path}"
-
-echo ======================================== >> "%LOG_FILE%"
-echo 批次腳本開始執行 >> "%LOG_FILE%"
-echo 時間: %DATE% %TIME% >> "%LOG_FILE%"
-echo ======================================== >> "%LOG_FILE%"
-echo. >> "%LOG_FILE%"
-
-echo.
-echo ========================================
-echo ChroLens_Mimic 更新程式
-echo ========================================
-echo.
-
-REM 等待主程式完全關閉
-echo 等待主程式關閉...
-echo 等待主程式關閉... >> "%LOG_FILE%"
-
-timeout /t 3 /nobreak >nul
-
-REM 強制終止所有相關程式
-taskkill /F /IM ChroLens_Mimic.exe >nul 2>&1
-
-REM 再等待一下確保資源釋放
-timeout /t 2 /nobreak >nul
-
-echo 主程式已關閉 >> "%LOG_FILE%"
-echo.
-
-REM 創建備份標記
-echo 創建備份標記...
-echo 創建備份標記... >> "%LOG_FILE%"
-if not exist "%TARGET_DIR%\\backup" mkdir "%TARGET_DIR%\\backup"
-echo {self.current_version} > "%TARGET_DIR%\\backup\\pre_update_version.txt"
-
-echo.
-echo 開始複製檔案...
-echo 開始複製檔案... >> "%LOG_FILE%"
-echo 使用 robocopy 複製... >> "%LOG_FILE%"
-
-REM 使用 robocopy 複製檔案 (更可靠)
-REM /E = 包含子目錄(含空目錄)
-REM /IS = 包含相同檔案
-REM /IT = 包含已調整的檔案  
-REM /R:3 = 重試3次
-REM /W:1 = 每次重試等待1秒
-REM /NP = 不顯示進度百分比
-REM /NFL = 不記錄檔案清單
-REM /NDL = 不記錄目錄清單
-
-robocopy "%SOURCE_DIR%" "%TARGET_DIR%" /E /IS /IT /R:3 /W:1 /NP /NFL /NDL >> "%LOG_FILE%" 2>&1
-
-REM robocopy 的返回碼: 0-7 是成功, >7 是錯誤
-if %ERRORLEVEL% LEQ 7 (
-    echo 檔案複製成功 >> "%LOG_FILE%"
-    echo.
-    echo 更新完成!
-    echo 更新完成! >> "%LOG_FILE%"
-) else (
-    echo 檔案複製失敗，錯誤碼: %ERRORLEVEL% >> "%LOG_FILE%"
-    echo.
-    echo 更新失敗! 錯誤碼: %ERRORLEVEL%
-    echo 請查看日誌: %LOG_FILE%
-    pause
-    exit /b 1
-)
-
-REM 驗證主程式是否存在
-if not exist "%EXE_PATH%" (
-    echo 錯誤: 找不到執行檔 >> "%LOG_FILE%"
-    echo.
-    echo 錯誤: 找不到執行檔!
-    echo 路徑: %EXE_PATH%
-    pause
-    exit /b 1
-)
-
-echo 執行檔驗證通過 >> "%LOG_FILE%"
-
-REM 清理臨時檔案
-echo 清理臨時檔案... >> "%LOG_FILE%"
-rd /S /Q "{os.path.dirname(extract_dir)}" >nul 2>&1
-
-'''
-
-            if restart_after:
-                script_content += f'''
-REM 重新啟動程式
-echo.
-echo 正在啟動程式...
-echo 正在啟動程式... >> "%LOG_FILE%"
-
-timeout /t 2 /nobreak >nul
-
-cd /d "%TARGET_DIR%"
-start "" "%EXE_PATH%"
-
-if %ERRORLEVEL% EQU 0 (
-    echo 程式已啟動 >> "%LOG_FILE%"
-    echo 程式已啟動!
-) else (
-    echo 啟動失敗，錯誤碼: %ERRORLEVEL% >> "%LOG_FILE%"
-    echo 啟動失敗!
-    echo 請手動執行: %EXE_PATH%
-    pause
-    exit /b 1
-)
-'''
-            
-            script_content += '''
-REM 完成
-echo. >> "%LOG_FILE%"
-echo ======================================== >> "%LOG_FILE%"
-echo 更新流程完成 >> "%LOG_FILE%"
-echo ======================================== >> "%LOG_FILE%"
-
-timeout /t 2 /nobreak >nul
-
-REM 非同步刪除自己並關閉視窗
-start /b "" cmd /c "timeout /t 1 /nobreak >nul & del "%~f0""
-exit
-'''
-            
-            # 寫入批次腳本 (改用系統預設編碼，避免 cmd 解析 utf-8 換行錯誤)
-            with open(bat_script, 'w', encoding='mbcs', errors='ignore') as f:
-                f.write(script_content)
-            
-            self.log(f"更新腳本已創建: {bat_script}")
-            
-            # 記錄到日誌
-            try:
-                with open(log_path, 'a', encoding='utf-8') as f:
-                    f.write(f"批次腳本已創建: {bat_script}\n")
-                    f.write("準備啟動更新腳本並關閉主程式...\n\n")
-            except:
-                pass
-            
-            # 啟動批次腳本 (使用 cmd /c start 確保非同步執行)
-            try:
-                subprocess.Popen(
-                    ['cmd', '/c', 'start', '', '/min', bat_script],
-                    shell=True,
-                    cwd=self.app_dir
-                )
-                self.log("✓ 更新腳本已啟動，主程式即將關閉")
-                return True
-            except Exception as e:
-                self.log(f"啟動批次腳本失敗: {e}")
-                try:
-                    with open(log_path, 'a', encoding='utf-8') as f:
-                        f.write(f"✗ 啟動批次腳本失敗: {e}\n")
-                except:
-                    pass
-                return False
-            
-        except Exception as e:
-            self.log(f"創建更新腳本失敗: {e}")
-            import traceback
-            self.log(f"詳細錯誤: {traceback.format_exc()}")
+            stage = os.path.join(self.app_dir, ".mimic-update")
+            os.mkdir(stage)
+        except OSError as exc:
+            self.log(f"無法建立更新暫存目錄：{exc}")
             return False
+
+        try:
+            exe_name = "ChroLens_Mimic.exe"
+            shutil.copy2(os.path.join(source, exe_name), stage)
+            shutil.copytree(os.path.join(source, "_internal"), os.path.join(stage, "_internal"))
+            if not self._is_valid_update_source(stage):
+                raise ValueError("更新暫存檔缺少必要執行依賴")
+
+            script_path = os.path.join(stage, "install.ps1")
+            with open(script_path, "w", encoding="utf-8-sig") as script:
+                script.write(self._UPDATE_INSTALL_SCRIPT)
+            powershell = os.path.join(
+                os.environ.get("SystemRoot", r"C:\Windows"),
+                "System32", "WindowsPowerShell", "v1.0", "powershell.exe",
+            )
+            subprocess.Popen(
+                [powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                 "-File", script_path, "-Target", self.app_dir, "-AppPid", str(os.getpid()),
+                 "-RestartApp", str(int(restart_after))],
+                cwd=self.app_dir,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            self.log("更新檔已備妥，待本次執行結束後安裝")
+            return True
+        except Exception as exc:
+            self.log(f"準備更新失敗：{exc}")
+            shutil.rmtree(stage, ignore_errors=True)
+            return False
+
+    _UPDATE_INSTALL_SCRIPT = r"""
+param(
+    [Parameter(Mandatory=$true)][string]$Target,
+    [Parameter(Mandatory=$true)][int]$AppPid,
+    [int]$RestartApp = 1
+)
+$ErrorActionPreference = 'Stop'
+$log = Join-Path $Target 'update_log.txt'
+$stage = $PSScriptRoot
+$backup = Join-Path $stage 'backup'
+$names = @('ChroLens_Mimic.exe', '_internal')
+$saved = @()
+$installed = @()
+$keepBackup = $false
+$appClosed = $false
+$canRestart = $true
+try {
+    $process = Get-Process -Id $AppPid -ErrorAction SilentlyContinue
+    if ($process -and !$process.WaitForExit(45000)) {
+        throw 'Mimic did not exit within 45 seconds.'
+    }
+    $appClosed = $true
+    New-Item -ItemType Directory -Path $backup | Out-Null
+    foreach ($name in $names) {
+        $live = Join-Path $Target $name
+        if (Test-Path -LiteralPath $live) {
+            Move-Item -LiteralPath $live -Destination (Join-Path $backup $name)
+            $saved += $name
+        }
+    }
+    foreach ($name in $names) {
+        Move-Item -LiteralPath (Join-Path $stage $name) -Destination (Join-Path $Target $name)
+        $installed += $name
+    }
+    Add-Content -LiteralPath $log -Value 'Update completed.'
+} catch {
+    $updateError = $_
+    try {
+        foreach ($name in $installed) {
+            Move-Item -LiteralPath (Join-Path $Target $name) -Destination (Join-Path $stage $name)
+        }
+        foreach ($name in $saved) {
+            Move-Item -LiteralPath (Join-Path $backup $name) -Destination (Join-Path $Target $name)
+        }
+    } catch {
+        $keepBackup = $true
+        $canRestart = $false
+        Add-Content -LiteralPath $log -Value "Rollback failed. Backup: $backup. $_" -ErrorAction SilentlyContinue
+    }
+    Add-Content -LiteralPath $log -Value "Update failed: $updateError" -ErrorAction SilentlyContinue
+} finally {
+    if (!$keepBackup) {
+        $expected = [IO.Path]::GetFullPath((Join-Path $Target '.mimic-update'))
+        if ([IO.Path]::GetFullPath($stage) -eq $expected) {
+            Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+    if ($appClosed -and $canRestart -and $RestartApp) {
+        $exe = Join-Path $Target 'ChroLens_Mimic.exe'
+        Start-Process -FilePath $exe -WorkingDirectory $Target
+    }
+}
+"""
 
     def _find_update_source(self, extract_dir: str) -> Optional[str]:
         """尋找更新檔案來源目錄"""
@@ -539,16 +438,19 @@ exit
     
     def _is_valid_update_source(self, path: str) -> bool:
         """檢查目錄是否包含有效的更新檔案"""
-        try:
-            if getattr(sys, 'frozen', False):
-                # 打包後：檢查是否有 .exe
-                return any(f.endswith('.exe') and 'ChroLens_Mimic' in f 
-                          for f in os.listdir(path))
-            else:
-                # 開發環境：檢查是否有主要的 .py 檔案
-                return os.path.exists(os.path.join(path, 'ChroLens_Mimic.py'))
-        except:
-            return False
+        from pathlib import Path
+
+        root = Path(path)
+        runtime = root / "_internal"
+        required = (
+            (root, "ChroLens_Mimic.exe"),
+            (runtime, "python3??.dll"),
+            (runtime, "base_library.zip"),
+            (runtime / "numpy" / "_core", "_multiarray_umath*.pyd"),
+            (runtime / "cv2", "cv2*.pyd"),
+        )
+        return all(any(file.is_file() and file.stat().st_size for file in directory.glob(pattern))
+                   for directory, pattern in required)
     
     def fetch_changelog(self) -> str:
         """從官網獲取更新日誌"""

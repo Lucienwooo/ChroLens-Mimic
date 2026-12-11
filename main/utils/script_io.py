@@ -19,6 +19,7 @@ def _normalize_loaded(data: Any) -> Dict[str, Any]:
                     "speed": data["settings"].get("speed", "100"),
                     "repeat": data["settings"].get("repeat", "1"),
                     "repeat_time": data["settings"].get("repeat_time", "00:00:00"),
+                    "stop_condition": data["settings"].get("stop_condition", "repeat"),
                     "repeat_interval": data["settings"].get("repeat_interval", "00:00:00"),
                     "random_interval": data["settings"].get("random_interval", False),
                     "script_hotkey": data["settings"].get("script_hotkey", ""),
@@ -32,6 +33,7 @@ def _normalize_loaded(data: Any) -> Dict[str, Any]:
                     "speed": data.get("speed", "100"),
                     "repeat": data.get("repeat", "1"),
                     "repeat_time": data.get("repeat_time", "00:00:00"),
+                    "stop_condition": data.get("stop_condition", "repeat"),
                     "repeat_interval": data.get("repeat_interval", "00:00:00"),
                     "random_interval": data.get("random_interval", False),
                     "script_hotkey": data.get("script_hotkey", ""),
@@ -43,7 +45,7 @@ def _normalize_loaded(data: Any) -> Dict[str, Any]:
     
     # 舊格式：直接是事件 list
     return {"events": data or [], "settings": {
-        "speed": "100", "repeat": "1", "repeat_time": "00:00:00",
+        "speed": "100", "repeat": "1", "repeat_time": "00:00:00", "stop_condition": "repeat",
         "repeat_interval": "00:00:00", "random_interval": False, "script_hotkey": ""
     }}
 
@@ -67,6 +69,7 @@ def save_script(path: str, events: List[dict], settings: Dict[str, Any]) -> None
             "speed": settings.get("speed", "100"),
             "repeat": settings.get("repeat", "1"),
             "repeat_time": settings.get("repeat_time", "00:00:00"),
+            "stop_condition": settings.get("stop_condition", "repeat"),
             "repeat_interval": settings.get("repeat_interval", "00:00:00"),
             "random_interval": settings.get("random_interval", False),
             "script_hotkey": settings.get("script_hotkey", ""),
@@ -87,9 +90,7 @@ def save_script(path: str, events: List[dict], settings: Dict[str, Any]) -> None
                 f.flush()
                 os.fsync(f.fileno())
             # 寫入成功後才替換原檔案
-            if os.path.exists(path):
-                os.remove(path)
-            os.rename(temp_path, path)
+            os.replace(temp_path, path)
             return
         except Exception as e:
             if attempt == max_retries - 1:
@@ -153,6 +154,7 @@ def save_script_settings(path: str, settings: Dict[str, Any]) -> None:
         "speed": settings.get("speed", data["settings"].get("speed", "100")),
         "repeat": settings.get("repeat", data["settings"].get("repeat", "1")),
         "repeat_time": settings.get("repeat_time", data["settings"].get("repeat_time", "00:00:00")),
+        "stop_condition": settings.get("stop_condition", data["settings"].get("stop_condition", "repeat")),
         "repeat_interval": settings.get("repeat_interval", data["settings"].get("repeat_interval", "00:00:00")),
         "random_interval": settings.get("random_interval", data["settings"].get("random_interval", False)),
         "script_hotkey": settings.get("script_hotkey", data["settings"].get("script_hotkey", "")),
@@ -171,9 +173,7 @@ def save_script_settings(path: str, settings: Dict[str, Any]) -> None:
                 f.flush()
                 os.fsync(f.fileno())
             # 寫入成功後才替換原檔案
-            if os.path.exists(path):
-                os.remove(path)
-            os.rename(temp_path, path)
+            os.replace(temp_path, path)
             return
         except Exception as e:
             if attempt == max_retries - 1:

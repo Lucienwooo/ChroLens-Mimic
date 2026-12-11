@@ -15,6 +15,7 @@ from PIL import ImageGrab
 import tkinter as tk
 from PIL import Image, ImageTk
 from utils.image_paths import resolve_image_path
+from background_click import BackgroundCancelled, is_background_only, run_background_button
 
 try:
     import keyboard
@@ -51,12 +52,8 @@ try:
     from vision.image_matcher import get_matcher, HybridMatcher, _validate_masked_match
     IMAGE_MATCHER_AVAILABLE = True
 except ImportError:
-    try:
-        from vision.image_matcher import get_matcher, HybridMatcher, _validate_masked_match
-        IMAGE_MATCHER_AVAILABLE = True
-    except ImportError:
-        IMAGE_MATCHER_AVAILABLE = False
-        print("️ 強化圖片辨識模組未載入")
+    IMAGE_MATCHER_AVAILABLE = False
+    print("強化圖片辨識模組未載入")
 
 if not IMAGE_MATCHER_AVAILABLE:
     def _validate_masked_match(screen_gray, template_gray, mask, match_loc, score):
@@ -643,6 +640,7 @@ class CoreRecorder:
         self.events = []
         self._record_thread = None
         self._play_thread = None
+        self._mouse_dispatch_lock = threading.Lock()
         self._record_start_time = None
         self._mouse_events = []
         self._keyboard_recording = False
@@ -910,7 +908,7 @@ class CoreRecorder:
         self.logger(f"[{time.ctime()}] 停止錄製（等待事件處理完成...）")
         
         #  智能軌跡壓縮：停止錄製時自動簡化滑鼠軌跡
-        if hasattr(self, 'simplify_trajectory') and self.simplify_trajectory:
+        if hasattr(self, 'simplify_trajectory') and self.simplify_trajectory and hasattr(self, '_compress_mouse_trajectories'):
             self._compress_mouse_trajectories()
         
         #  穩定性增強：使用鎖保護 keyboard hook 清理，並添加重試機制
@@ -1001,7 +999,15 @@ class CoreRecorder:
                         k_events = keyboard.stop_recording()
                         if not hasattr(self, "_paused_k_events"):
                             self._paused_k_events = []
-                        self._paused_k_events.extend(k_events)
+                        self._paused_k_events.extend(
+                            {
+                                'type': 'keyboard',
+                                'event': event.event_type,
+                                'name': event.name,
+                                'time': event.time,
+                            }
+                            for event in k_events
+                        )
                         self._keyboard_recording = False
                         self.logger("[暫停] 鍵盤錄製已暫停")
                     except Exception as e:
@@ -1018,7 +1024,7 @@ class CoreRecorder:
         
         return self.paused
 
-    def _is_point_in_target_window(self, x, y):
+    def _is_point_in_target_window(self, x, y, *, fail_closed=False):
         """檢查座標是否在目標視窗內"""
         if not self._target_hwnd:
             return True  # 沒有設定目標視窗，全部接受
@@ -1038,11 +1044,15 @@ class CoreRecorder:
                     break
             return False
         except:
-            return True  # 發生錯誤時不過濾
+            return not fail_closed
 
     def _record_loop(self):
         """錄製主迴圈"""
         try:
+            from core.gamepad import read_states, record_changes
+            gamepad_events = []
+            gamepad_previous = {}
+            gamepad_index = None
             self._mouse_events = []
             self._recording_mouse = True
             self._record_start_time = time.time()
@@ -1186,6 +1196,14 @@ class CoreRecorder:
 
             # 持續記錄滑鼠移動
             while self.recording:
+                states = read_states()
+                if gamepad_index is None and states:
+                    gamepad_index = min(states)
+                    gamepad_previous = {gamepad_index: states[gamepad_index]}
+                current = {gamepad_index: states[gamepad_index]} if gamepad_index in states else {}
+                if not self.paused:
+                    gamepad_events.extend(record_changes(gamepad_previous, current))
+                    gamepad_previous = current
                 if not self.paused:
                     now = time.time()
                     pos = mouse_ctrl.position
@@ -1248,7 +1266,7 @@ class CoreRecorder:
 
             # 合併所有事件並排序
             self.events = sorted(
-                filtered_k_events + self._mouse_events,
+                filtered_k_events + self._mouse_events + gamepad_events,
                 key=lambda e: e['time']
             )
 
@@ -1276,7 +1294,7 @@ class CoreRecorder:
             import traceback
             self.logger(f"詳細錯誤: {traceback.format_exc()}")
 
-    def play(self, speed=1.0, repeat=1, repeat_time_limit=None, repeat_interval=0, on_event=None, jitter_mode=False, random_pos=False):
+    def play(self, speed=1.0, repeat=1, repeat_time_limit=None, repeat_interval=0, on_event=None, jitter_mode=False, random_pos=False, repeat_time_cycle=False):
         """開始執行錄製的事件
         
         Args:
@@ -1284,11 +1302,12 @@ class CoreRecorder:
             repeat: 重複次數（-1 表示無限重複）
             repeat_time_limit: 總運作時間限制（秒），優先於 repeat
             repeat_interval: 每次重複之間的間隔（秒）
+            repeat_time_cycle: 將 repeat_time_limit 視為每個執行週期的工作時間，結束後休息 repeat_interval 並循環
             on_event: 事件回調函數
             jitter_mode: 是否開啟時間抖動
             random_pos: 是否開啟座標隨機
         """
-        if self.playing or not self.events:
+        if self.playing or (self._play_thread and self._play_thread.is_alive()) or not self.events:
             return False
         
         # 設定防偵測模式
@@ -1300,6 +1319,8 @@ class CoreRecorder:
         
         #  修復：清空所有可能殘留的按鍵狀態
         self._pressed_keys.clear()
+        self._background_only_playback = is_background_only(self.events)
+        self._background_button_failed = False
         
         # 修復：清空所有執行狀態殘留（避免腳本重複執行或切換腳本時發生座標偏移或區域錯誤）
         self._current_region = None
@@ -1315,7 +1336,7 @@ class CoreRecorder:
         self._playback_speed = speed
         self._play_thread = threading.Thread(
             target=self._play_loop,
-            args=(speed, repeat, repeat_time_limit, repeat_interval, on_event),
+            args=(speed, repeat, repeat_time_limit, repeat_interval, on_event, repeat_time_cycle),
             daemon=True
         )
         self._play_thread.start()
@@ -1323,12 +1344,16 @@ class CoreRecorder:
 
     def stop_play(self):
         """停止執行（強化版 - 確保狀態正確重置）"""
-        was_playing = self.playing
-        self.playing = False
+        with self._mouse_dispatch_lock:
+            was_playing = self.playing
+            self.playing = False
         self.paused = False
         
         if was_playing:
             self.logger(f"[{time.ctime()}] 已停止執行")
+
+            if getattr(self, "_background_only_playback", False):
+                return
             
             #  修復：釋放可能卡住的修飾鍵（強化版）
             try:
@@ -1372,7 +1397,7 @@ class CoreRecorder:
         except Exception:
             pass
 
-    def _play_loop(self, speed, repeat, repeat_time_limit, repeat_interval, on_event):
+    def _play_loop(self, speed, repeat, repeat_time_limit, repeat_interval, on_event, repeat_time_cycle=False):
         self.scale_x = 1.0
         self.scale_y = 1.0
         """執行主迴圈（強化版 - 支援時間限制優先，修復點擊其他視窗導致停止的問題）
@@ -1389,8 +1414,31 @@ class CoreRecorder:
             self._current_repeat_count = 0
             play_start_time = time.time()
             
+            if repeat_time_cycle and repeat_time_limit and repeat_time_limit > 0:
+                self.logger(
+                    f"[\u6642\u9593\u9031\u671f] \u57f7\u884c {repeat_time_limit:.1f} \u79d2\uff0c"
+                    f"\u4f11\u606f {repeat_interval:.1f} \u79d2\u5f8c\u91cd\u65b0\u958b\u59cb"
+                )
+                r = 0
+                while self.playing:
+                    work_deadline = time.monotonic() + repeat_time_limit
+                    self._time_cycle_phase = "running"
+                    self._time_cycle_deadline = work_deadline
+                    while self.playing and time.monotonic() < work_deadline:
+                        self._current_repeat_count = r
+                        self._execute_single_round(speed, on_event)
+                        r += 1
+
+                    if not self.playing:
+                        break
+                    if repeat_interval > 0:
+                        rest_deadline = time.monotonic() + repeat_interval
+                        self._time_cycle_phase = "resting"
+                        self._time_cycle_deadline = rest_deadline
+                        while self.playing and time.monotonic() < rest_deadline:
+                            time.sleep(min(0.1, max(0, rest_deadline - time.monotonic())))
             #  核心修復：時間限制優先於次數限制
-            if repeat_time_limit and repeat_time_limit > 0:
+            elif repeat_time_limit and repeat_time_limit > 0:
                 # 時間限制模式：在時間內無限重複
                 self.logger(f"[時間限制模式] 將在 {repeat_time_limit:.1f} 秒內重複執行")
                 r = 0
@@ -1458,17 +1506,19 @@ class CoreRecorder:
         except Exception as ex:
             self.logger(f"執行迴圈錯誤: {ex}")
         finally:
+            self._time_cycle_phase = None
+            self._time_cycle_deadline = None
             self.playing = False
             self._current_repeat_count = 0
             #  修復：執行結束後確保所有按鍵都被釋放
-            try:
-                self._release_pressed_keys()
-                # 額外發送一次全局修飾鍵釋放
-                import ctypes
-                for vk in [0x10, 0x11, 0x12]: # Shift, Ctrl, Alt
-                    ctypes.windll.user32.keybd_event(vk, 0, 0x0002, 0)
-            except:
-                pass
+            if not getattr(self, "_background_only_playback", False):
+                try:
+                    self._release_pressed_keys()
+                    import ctypes
+                    for vk in [0x10, 0x11, 0x12]: # Shift, Ctrl, Alt
+                        ctypes.windll.user32.keybd_event(vk, 0, 0x0002, 0)
+                except Exception:
+                    pass
             
     def _execute_single_round(self, speed, on_event):
         """執行單次執行迴圈（支援標籤跳轉和重複執行）"""
@@ -1477,6 +1527,7 @@ class CoreRecorder:
         pause_start_time = None  # 暫停開始時間
         total_pause_time = 0  # 累計暫停時間
         timeline_shift = 0.0
+        last_action_finished = None
         last_pause_state = False  # 上一次的暫停狀態
 
         def rebase_timeline(target_index):
@@ -1488,9 +1539,10 @@ class CoreRecorder:
         #  核心修復：在一輪執行開始前，強制釋放所有修飾鍵，防止殘留
         try:
             import ctypes
-            for vk in [0x10, 0x11, 0x12]: # Shift, Ctrl, Alt
-                ctypes.windll.user32.keybd_event(vk, 0, 0x0002, 0)
-            time.sleep(0.01)
+            if not getattr(self, "_background_only_playback", False):
+                for vk in [0x10, 0x11, 0x12]: # Shift, Ctrl, Alt
+                    ctypes.windll.user32.keybd_event(vk, 0, 0x0002, 0)
+                time.sleep(0.01)
         except:
             pass
 
@@ -1511,9 +1563,9 @@ class CoreRecorder:
                         ch = ctypes.windll.user32.GetSystemMetrics(1)
                         self.scale_x = cw / bw
                         self.scale_y = ch / bh
-                        self.log_msg(f"[解析度自適應] 基準:{bw}x{bh}, 當前:{cw}x{ch}, 縮放: x={self.scale_x:.3f}, y={self.scale_y:.3f}")
+                        self._log(f"[解析度自適應] 基準:{bw}x{bh}, 當前:{cw}x={self.scale_x:.3f}, y={self.scale_y:.3f}")
                     except Exception as e:
-                        self.log_msg(f"[解析度自適應] 解析錯誤: {e}")
+                        self._log(f"[解析度自適應] 解析錯誤: {e}", "warning")
         
         #  標籤重複計數器 {'label_name': {'count': N, 'start_idx': idx}}
         label_repeat_tracker = {}
@@ -1568,6 +1620,11 @@ class CoreRecorder:
                 jitter = (random.random() * 0.2 - 0.1) * event_offset
                 target_time += jitter
 
+            if event.get("type") == "script_end" and last_action_finished is not None:
+                # A slow final action must not consume the requested trailing delay.
+                target_time = max(target_time, last_action_finished + total_pause_time
+                                  + event.get("delay_after", 0.0) / speed)
+
             #  優化：檢查是否為圖片快速執行事件（跳過時間等待）
             is_fast_image_event = event.get('type') in [
                 'recognize_image', 'move_to_image', 'click_image', 
@@ -1603,6 +1660,11 @@ class CoreRecorder:
 
             if not self.playing:
                 break
+
+            # The scheduler has reached the saved endpoint. It is never sent to an input backend.
+            if event.get("type") == "script_end":
+                self._current_play_index += 1
+                continue
 
             # 執行事件（使用 try-except 確保單一事件錯誤不影響整體執行）
             try:
@@ -1650,12 +1712,18 @@ class CoreRecorder:
 
                     # 根據後台模式選擇執行方法
                     result = self._execute_event_with_mode(execution_event)
+                    if event.get('type') == 'background_button' and result == 'stop':
+                        self._background_button_failed = True
+                        self.playing = False
+                        break
                     
                     #  v2.8.3+: 處理主動延遲造成的偏移
                     # 如果是主動等待類指令，執行時間應計入暫停偏移，避免後續指令為了「趕進度」而跳過延遲
-                    if event.get('type') in ['random_delay', 'delayed_start', 'delayed_end'] or (event.get('type') == 'ocr_input' and event.get('input_delay', 0) > 0):
+                    if event.get('type') in ['background_button', 'random_delay', 'delayed_start', 'delayed_end'] or (event.get('type') == 'ocr_input' and event.get('input_delay', 0) > 0):
                         exec_duration = time.time() - exec_start
                         total_pause_time += exec_duration
+                    if event.get("type") not in {"comment", "separator", "label"}:
+                        last_action_finished = time.time() - total_pause_time
                     
                     #  v2.8.3+: 處理 try_action 成果監測 (保留前次修改)
                     if self._current_try_action:
@@ -1750,6 +1818,19 @@ class CoreRecorder:
         Returns:
             執行結果，可能是 None, 'stop', 或 ('jump', label, count)
         """
+        if event.get('type') == 'background_button' or getattr(self, "_background_only_playback", False):
+            return self._execute_event(event)
+        if event.get('type') == 'gamepad':
+            try:
+                if getattr(self, '_virtual_gamepad', None) is None:
+                    from core.gamepad import VirtualGamepad
+                    self._virtual_gamepad = VirtualGamepad()
+                self._virtual_gamepad.apply(event)
+            except Exception as exc:
+                self.logger(f"[手把] 虛擬手把執行失敗，請確認 vgamepad 與 ViGEmBus 已安裝: {exc}")
+                self.playing = False
+                return 'stop'
+            return
         # 如果啟用滑鼠模式，直接使用前景模式（控制真實滑鼠）
         if self._mouse_mode:
             return self._execute_event(event)
@@ -2290,6 +2371,25 @@ class CoreRecorder:
 
     def _execute_event(self, event):
         """執行單一事件（滑鼠模式 - 強化版，添加即時日誌）"""
+        if event['type'] == 'background_button':
+            def can_act():
+                while self.playing and self.paused:
+                    time.sleep(0.05)
+                return self.playing
+
+            try:
+                run_background_button(
+                    event.get("window_title"), event.get("button"),
+                    can_act=can_act,
+                )
+            except BackgroundCancelled:
+                self.logger("[背景按鈕] 已停止，未送出操作")
+                return 'stop'
+            except (OSError, RuntimeError) as exc:
+                self.logger(f"[背景按鈕] {exc} 播放已中止。")
+                return 'stop'
+            self.logger(f"[背景按鈕] 已送出「{event['button']}」操作，請以目標程式結果確認。")
+            return
         # 處理範圍結束指令
         if event['type'] == 'region_end':
             self._current_region = None
@@ -2596,6 +2696,8 @@ class CoreRecorder:
                 )
                 
                 #  強化：必須找到圖片才執行點擊
+                if not self.playing:
+                    return
                 if pos is None:
                     self.logger(f"[點擊圖片]  未找到圖片 '{image_name}'，跳過點擊")
                     return  # 直接返回，不執行任何點擊動作
@@ -2650,6 +2752,11 @@ class CoreRecorder:
                                     self.logger(f"[彈性點擊] 追蹤預測偏移 ({offset_x}, {offset_y})")
                         # center 模式不偏移，直接使用中心點
                     
+                    if not self.playing:
+                        return
+                    if self._target_hwnd and not self._is_point_in_target_window(x, y, fail_closed=True):
+                        self.logger(f"[點擊圖片] 位置 ({x}, {y}) 被其他視窗覆蓋，已跳過點擊")
+                        return
                     # 修復點擊：快速模式下跳過貝茲曲線擬真移動，並將定位與按鍵延遲壓縮至極限
                     is_fast = event.get('fast_mode', True)
                     if self._use_bezier and self._bezier_mover and not is_fast:
@@ -2660,9 +2767,8 @@ class CoreRecorder:
                     # 快速模式下使用 5ms 定位休眠與 10ms 按鍵休眠
                     time.sleep(0.005 if is_fast else 0.02)
                     
-                    self._mouse_event_enhanced('down', button=button)
-                    time.sleep(0.01 if is_fast else 0.05) 
-                    self._mouse_event_enhanced('up', button=button)
+                    if not self._tap_mouse(button, 0.01 if is_fast else 0.05):
+                        return
                     
                     self.logger(f"[點擊圖片] 已點擊 {button} 於 ({x}, {y})")
                     
@@ -2842,7 +2948,6 @@ class CoreRecorder:
         elif event['type'] == 'click_text':
             try:
                 from vision.ocr_trigger import OCRTrigger
-                import win32api, win32con
                 
                 target_text = event.get('target_text', '')
                 region = event.get('region', None)
@@ -2869,14 +2974,13 @@ class CoreRecorder:
                     # 加上偏移量
                     x += event.get('offset_x', 0)
                     y += event.get('offset_y', 0)
+                    if not self._can_click_visual_point(x, y):
+                        return 'failure'
                     
                     self.logger(f"[OCR]  目標文字座標: {pos}, 最終點擊座標: ({x}, {y})")
                     win32api.SetCursorPos((x, y))
                     time.sleep(0.05)
-                    self._mouse_event_enhanced('down', button='left')
-                    time.sleep(0.05)
-                    self._mouse_event_enhanced('up', button='left')
-                    return 'success'
+                    return 'success' if self._tap_mouse('left', 0.05) else 'failure'
                 else:
                     self.logger(f"[OCR]  未找到文字: {target_text}")
                     return 'failure'
@@ -2890,7 +2994,6 @@ class CoreRecorder:
             try:
                 from vision.ocr_trigger import OCRTrigger
                 import keyboard
-                import win32api, win32con
                 
                 anchor = event.get('anchor_text', '')
                 is_image_anchor = event.get('is_image_anchor', False)
@@ -2961,7 +3064,6 @@ class CoreRecorder:
         # 圖片錨點點擊：click_image_anchor
         elif event['type'] == 'click_image_anchor':
             try:
-                import win32api, win32con
                 image_name = event.get('image', '')
                 off_x = event.get('offset_x', 0)
                 off_y = event.get('offset_y', 0)
@@ -2971,13 +3073,12 @@ class CoreRecorder:
                 res = self._find_image_on_screen(image_name)
                 if res:
                     x, y = res[0] + off_x, res[1] + off_y
+                    if not self._can_click_visual_point(x, y):
+                        return 'failure'
                     self.logger(f"[視覺]  找到圖片，點擊座標: ({x}, {y})")
                     win32api.SetCursorPos((x, y))
                     time.sleep(0.05)
-                    self._mouse_event_enhanced('down', button='left')
-                    time.sleep(0.05)
-                    self._mouse_event_enhanced('up', button='left')
-                    return 'success'
+                    return 'success' if self._tap_mouse('left', 0.05) else 'failure'
                 else:
                     self.logger(f"[視覺]  找不到圖片錨點: {image_name}")
                     return 'failure'
@@ -2990,7 +3091,6 @@ class CoreRecorder:
             try:
                 from vision.ocr_trigger import OCRTrigger
                 import keyboard
-                import win32api, win32con
                 
                 self.logger("[AI] 正在全螢幕掃描驗證碼區塊...")
                 
@@ -3176,15 +3276,16 @@ class CoreRecorder:
                             
                             # 執行對應動作
                             if action == 'click':
+                                if not self._can_click_visual_point(*pos):
+                                    return 'failure'
                                 button = img_config.get('button', 'left')
                                 return_to_origin = img_config.get('return_to_origin', False)  # 預設不返回原位,避免游標跳回
                                 original_pos = win32api.GetCursorPos() if return_to_origin else None
                                 
                                 ctypes.windll.user32.SetCursorPos(pos[0], pos[1])
                                 time.sleep(0.01)
-                                self._mouse_event_enhanced('down', button=button)
-                                time.sleep(0.05)
-                                self._mouse_event_enhanced('up', button=button)
+                                if not self._tap_mouse(button, 0.05):
+                                    return 'failure'
                                 self.logger(f"[多圖辨識]  已點擊 {img_name}")
                                 
                                 if return_to_origin and original_pos:
@@ -3680,6 +3781,18 @@ class CoreRecorder:
     
     # ==================== 滑鼠事件處理 ====================
 
+    def _can_click_visual_point(self, x, y):
+        return self.playing and self._is_point_in_target_window(x, y, fail_closed=True)
+
+    def _tap_mouse(self, button, duration):
+        if not self._mouse_event_enhanced('down', button=button):
+            return False
+        try:
+            time.sleep(duration)
+        finally:
+            self._mouse_event_enhanced('up', button=button)
+        return True
+
     def _mouse_event_enhanced(self, event, button='left', delta=0):
         """增強版滑鼠事件執行（更精確穩定）"""
         user32 = ctypes.windll.user32
@@ -3739,10 +3852,14 @@ class CoreRecorder:
                 inp.u.mi = MOUSEINPUT(0, 0, 0, flag, 0, None)
                 
                 # 使用 SendInput 發送輸入（硬體級別）
-                result = user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(inp))
+                with self._mouse_dispatch_lock:
+                    if event == 'down' and not self.playing:
+                        return False
+                    result = user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(inp))
                 
                 if result == 0:
                     self.logger(f"SendInput 失敗: {ctypes.get_last_error()}")
+                return bool(result)
                 
             elif event == 'wheel':
                 # 滾輪事件
@@ -3840,6 +3957,12 @@ class CoreRecorder:
             except: pass
 
     def _release_pressed_keys(self):
+        gamepad = getattr(self, '_virtual_gamepad', None)
+        if gamepad is not None:
+            try:
+                gamepad.reset()
+            except Exception as exc:
+                self.logger(f"[手把] 釋放按鍵失敗: {exc}")
         """釋放在執行期間可能被 press 但未 release 的按鍵集合"""
         try:
             import keyboard
@@ -4172,6 +4295,7 @@ class CoreRecorder:
             pass
 
     def _find_image_on_screen_impl(self, image_name_or_path, threshold=0.8, region=None, multi_scale=True, fast_mode=False, use_features_fallback=True, show_border=False, enable_tracking=False, strict_mode=True):
+        cancelled = (lambda: not self.playing) if self.playing else None
         # 讀取單獨腳本指定的辨識容錯率
         global_th = getattr(self, "image_threshold", 0)
         if global_th > 0:
@@ -4193,7 +4317,6 @@ class CoreRecorder:
         # v2.9.0 整合全新 HybridMatcher 強化辨識模組
         if IMAGE_MATCHER_AVAILABLE and self._hybrid_matcher:
             try:
-                self._hybrid_matcher.threshold = threshold
                 search_region = region
 
                 if (enable_tracking or self._tracking_mode.get(image_name_or_path, False)) and region is None:
@@ -4213,8 +4336,11 @@ class CoreRecorder:
                     exact_mode=strict_mode,
                     fast_mode=fast_mode,
                     use_features=use_features_fallback,
-                    show_border=show_border
+                    show_border=show_border,
+                    cancelled=cancelled,
                 )
+                if cancelled and cancelled():
+                    return None
 
                 if pos:
                     if enable_tracking or self._tracking_mode.get(image_name_or_path, False):
@@ -4242,8 +4368,11 @@ class CoreRecorder:
                         exact_mode=strict_mode,
                         fast_mode=fast_mode,
                         use_features=use_features_fallback,
-                        show_border=show_border
+                        show_border=show_border,
+                        cancelled=cancelled,
                     )
+                    if cancelled and cancelled():
+                        return None
                     if pos:
                         self._update_motion_history(image_name_or_path, pos[0], pos[1])
                         self.logger(f"[追蹤] 全螢幕找到於 ({pos[0]}, {pos[1]})")
@@ -4805,79 +4934,6 @@ class CoreRecorder:
         """
         return YOLO_AVAILABLE and self._yolo_detector is not None
 
-    def find_image_by_features(self, template, screen_cv, threshold=0.7, min_match_count=10):
-        """使用特徵點匹配尋找圖片（Template Matching 的備案方法）
-        
-        Args:
-            template: 模板圖片 (BGR)
-            screen_cv: 螢幕截圖 (BGR)
-            threshold: Lowe's ratio test 閾值 (0-1)
-            min_match_count: 最小匹配點數量
-            
-        Returns:
-            (center_x, center_y, match_count) 如果找到，否則 (None, None, 0)
-        """
-        try:
-            #  使用 ORB 特徵檢測器（快速且免費）
-            orb = cv2.ORB_create(nfeatures=2000)  # 增加特徵點數量
-            
-            # 檢測關鍵點和描述符
-            kp1, des1 = orb.detectAndCompute(template, None)
-            kp2, des2 = orb.detectAndCompute(screen_cv, None)
-            
-            if des1 is None or des2 is None:
-                self.logger("[特徵匹配] 無法提取特徵點")
-                return None, None, 0
-            
-            #  使用 BFMatcher 進行特徵點匹配
-            bf = cv2.BFMatcher(cv2.NORM_HAMMING, crossCheck=False)
-            matches = bf.knnMatch(des1, des2, k=2)
-            
-            #  Lowe's ratio test 篩選優質匹配
-            good_matches = []
-            for match_pair in matches:
-                if len(match_pair) == 2:
-                    m, n = match_pair
-                    if m.distance < threshold * n.distance:
-                        good_matches.append(m)
-            
-            match_count = len(good_matches)
-            self.logger(f"[特徵匹配] 找到 {match_count} 個優質匹配點（最小需求：{min_match_count}）")
-            
-            if match_count >= min_match_count:
-                #  使用 RANSAC 計算單應性矩陣
-                src_pts = np.float32([kp1[m.queryIdx].pt for m in good_matches]).reshape(-1, 1, 2)
-                dst_pts = np.float32([kp2[m.trainIdx].pt for m in good_matches]).reshape(-1, 1, 2)
-                
-                M, mask = cv2.findHomography(src_pts, dst_pts, cv2.RANSAC, 5.0)
-                
-                if M is not None:
-                    # 計算模板四個角點在螢幕上的位置
-                    h, w = template.shape[:2]
-                    pts = np.float32([[0, 0], [0, h-1], [w-1, h-1], [w-1, 0]]).reshape(-1, 1, 2)
-                    dst = cv2.perspectiveTransform(pts, M)
-                    
-                    # 計算中心點
-                    center_x = int(np.mean(dst[:, 0, 0]))
-                    center_y = int(np.mean(dst[:, 0, 1]))
-                    
-                    # 驗證中心點是否在合理範圍內
-                    if 0 <= center_x < screen_cv.shape[1] and 0 <= center_y < screen_cv.shape[0]:
-                        self.logger(f"[特徵匹配]  找到圖片於 ({center_x}, {center_y})，匹配點數：{match_count}")
-                        return center_x, center_y, match_count
-                    else:
-                        self.logger(f"[特徵匹配]  中心點超出螢幕範圍")
-                else:
-                    self.logger(f"[特徵匹配]  無法計算單應性矩陣")
-            
-            return None, None, match_count
-            
-        except Exception as e:
-            self.logger(f"[特徵匹配] 錯誤：{e}")
-            import traceback
-            traceback.print_exc()
-            return None, None, 0
-    
     def find_images_in_snapshot(self, snapshot, template_list, threshold=0.92, fast_mode=True):
         """在同一張螢幕截圖中批次搜尋多張圖片（一次截圖，多次匹配）
         
@@ -5109,7 +5165,7 @@ class CoreRecorder:
             # 移動滑鼠到圖片位置 (啟用快速模式)
             pos = self.find_image_on_screen(target_name, threshold, region, fast_mode=True)
             if pos:
-                mouse.move(pos[0], pos[1])
+                ctypes.windll.user32.SetCursorPos(pos[0], pos[1])
                 self.logger(f"[圖片辨識] 已移動滑鼠至 {target_name}")
                 return True
             else:
@@ -5119,15 +5175,14 @@ class CoreRecorder:
         elif action_type == "click":
             # 點擊圖片位置 (啟用快速模式)
             pos = self.find_image_on_screen(target_name, threshold, region, fast_mode=True)
-            if pos:
+            if pos and self._can_click_visual_point(*pos):
                 # 移動至圖片實體座標並稍微延遲確保系統定位
                 ctypes.windll.user32.SetCursorPos(pos[0], pos[1])
                 time.sleep(0.005)
                 
                 # 採用硬體級別的 SendInput 發送點擊，防止在遊戲中失效
-                self._mouse_event_enhanced('down', button=button)
-                time.sleep(0.01)
-                self._mouse_event_enhanced('up', button=button)
+                if not self._tap_mouse(button, 0.01):
+                    return False
                 
                 self.logger(f"[圖片辨識] 已{button}鍵點擊 {target_name}")
                 return True

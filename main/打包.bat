@@ -3,7 +3,7 @@ setlocal EnableExtensions EnableDelayedExpansion
 pushd "%~dp0" || exit /b 1
 REM ===================================================================
 REM ChroLens_Mimic Auto Package Tool
-REM ChroLens_Mimic v2.8.9
+REM ChroLens_Mimic v2.9.2
 REM ===================================================================
 chcp 65001 >nul
 title ChroLens_Mimic Package Tool
@@ -24,8 +24,6 @@ if exist "%~dp0..\..\.venv\Scripts\python.exe" set "PYTHON_EXE=%~dp0..\..\.venv\
 if errorlevel 1 goto PYTHON_MISSING
 "%PYTHON_EXE%" -m PyInstaller --version >nul 2>&1
 if errorlevel 1 goto PYINSTALLER_MISSING
-"%PYTHON_EXE%" -c "from ttkbootstrap.style import Bootstyle; Bootstyle.update_ttk_widget_style(None, 'CompactParameter.TEntry')" >nul 2>&1
-if errorlevel 1 goto TTKBOOTSTRAP_INCOMPATIBLE
 "%PYTHON_EXE%" -c "import torch; from torchvision.ops import nms; nms(torch.tensor([[0.,0.,1.,1.]]), torch.tensor([1.]), 0.5)" >nul 2>&1
 if errorlevel 1 goto TORCHVISION_INCOMPATIBLE
 if not exist "ChroLens_Mimic.py" goto SOURCE_MISSING
@@ -49,29 +47,22 @@ goto FULL_BUILD
 
 :USE_CACHE
 echo [INFO] Found spec file, building from spec...
-"%PYTHON_EXE%" -m PyInstaller --clean --noconfirm "ChroLens_Mimic.spec"
+"%PYTHON_EXE%" -m PyInstaller --noconfirm "ChroLens_Mimic.spec"
 if errorlevel 1 goto BUILD_FAILED
 goto CHECK_RESULT
 
 :FULL_BUILD
-echo [INFO] Full build mode...
-set "PYST_OPTS=--clean --onedir --windowed --name ChroLens_Mimic"
-set "DATA_OPTS=--add-data ""images;images"" --add-data ""TTF;TTF"" --add-data ""models;models"" --add-data ""data;data"""
-if exist "umi_奶茶色.ico" set "DATA_OPTS=!DATA_OPTS! --add-data ""umi_奶茶色.ico;."""
-set "PATH_OPTS=--paths ."
-set "HIDDEN_LIBS=--hidden-import ttkbootstrap --hidden-import keyboard --hidden-import mouse --hidden-import mss --hidden-import PIL --hidden-import cv2 --hidden-import numpy --hidden-import pynput --hidden-import pynput.keyboard._win32 --hidden-import pynput.mouse._win32"
-set "COLLECT_OPTS=--collect-all ttkbootstrap --collect-all torch --collect-all torchvision --collect-submodules pynput"
-
-for %%M in (ultralytics ddddocr cnocr onnxruntime pystray) do (
-    "%PYTHON_EXE%" -c "import importlib.util,sys; sys.exit(0 if importlib.util.find_spec('%%M') else 1)" >nul 2>&1
-    if not errorlevel 1 set "COLLECT_OPTS=!COLLECT_OPTS! --collect-all %%M"
-)
-
-"%PYTHON_EXE%" -m PyInstaller !PYST_OPTS! !DATA_OPTS! !PATH_OPTS! !HIDDEN_LIBS! !COLLECT_OPTS! --noconfirm !ICON_PARAM! --version-file "version_info.txt" "ChroLens_Mimic.py"
-if errorlevel 1 goto BUILD_FAILED
+echo ERROR: ChroLens_Mimic.spec is missing; restore it before packaging.
+goto FAILED
 
 :CHECK_RESULT
 if not exist "dist\ChroLens_Mimic\ChroLens_Mimic.exe" goto EXECUTABLE_MISSING
+if defined MIMIC_SIGN_CERT_SHA1 (
+    call :SIGN_EXECUTABLE
+    if errorlevel 1 goto SIGN_FAILED
+) else (
+    echo [INFO] No signing certificate configured. Output will be unsigned.
+)
 echo -------------------------------------------------------------------
 echo OK: PyInstaller build completed.
 echo.
@@ -93,6 +84,18 @@ if /i not "%~1"=="/nopause" pause
 popd
 exit /b 0
 
+:SIGN_EXECUTABLE
+if not defined MIMIC_SIGNTOOL set "MIMIC_SIGNTOOL=signtool.exe"
+if not defined MIMIC_SIGN_TIMESTAMP_URL set "MIMIC_SIGN_TIMESTAMP_URL=http://timestamp.digicert.com"
+"%MIMIC_SIGNTOOL%" sign /fd SHA256 /sha1 "%MIMIC_SIGN_CERT_SHA1%" /tr "%MIMIC_SIGN_TIMESTAMP_URL%" /td SHA256 "dist\ChroLens_Mimic\ChroLens_Mimic.exe"
+if errorlevel 1 exit /b 1
+"%MIMIC_SIGNTOOL%" verify /pa /tw "dist\ChroLens_Mimic\ChroLens_Mimic.exe"
+exit /b %ERRORLEVEL%
+
+:SIGN_FAILED
+echo ERROR: Authenticode signing or timestamp verification failed.
+goto FAILED
+
 :PYTHON_MISSING
 color 0C
 echo ERROR: Python not found!
@@ -102,12 +105,6 @@ goto FAILED
 color 0C
 echo ERROR: PyInstaller is not installed for this Python environment.
 echo Install it with: "%PYTHON_EXE%" -m pip install pyinstaller
-goto FAILED
-
-:TTKBOOTSTRAP_INCOMPATIBLE
-color 0C
-echo ERROR: This ttkbootstrap version cannot build the CompactParameter.TEntry style.
-echo Run this batch file with the workspace .venv or install a compatible ttkbootstrap version.
 goto FAILED
 
 :TORCHVISION_INCOMPATIBLE
@@ -146,5 +143,8 @@ color 0C
 echo ERROR: ZIP archive creation failed.
 
 :FAILED
+echo.
+echo Package failed. Review the error details above.
+if /i not "%~1"=="/nopause" pause
 popd
 exit /b 1

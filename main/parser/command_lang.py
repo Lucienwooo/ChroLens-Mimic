@@ -202,11 +202,6 @@ UI_TRANSLATIONS = {
     "運算式 / 條件": {"English": "Expression / Cond", "日本語": "式 / 条件"},
 }
 
-def get_ui_text(zh_text, lang_code):
-    if lang_code == "繁體中文" or zh_text not in UI_TRANSLATIONS:
-        return zh_text
-    return UI_TRANSLATIONS[zh_text].get(lang_code, zh_text)
-
 REVERSE_MAP = {v: k for k, v in COMMAND_MAP_EN.items()}
 for k, v in COMMAND_MAP_JP.items():
     REVERSE_MAP[v] = k
@@ -421,6 +416,10 @@ def translate_script_line_to_canonical(line: str) -> str:
     """將單行腳本中的英文指令轉回中文，避免破壞正規表達式解析"""
     if not line or not line.startswith('>'):
         return line
+    from background_click import COMMAND, background_command_prefix
+    prefix = background_command_prefix(line)
+    if prefix:
+        return f">{COMMAND}{line[prefix.end():]}"
         
     res = line
     for en_cmd, zh_cmd in REVERSE_MAP.items():
@@ -435,6 +434,10 @@ def translate_ui_string(ui_string: str, lang_code: str) -> str:
     """給文字編輯器按鈕產生的字串使用，把字串內的中文指令取代成目標語言"""
     if lang_code == "繁體中文":
         return ui_string
+    from background_click import COMMAND_NAMES, background_command_prefix
+    prefix = background_command_prefix(ui_string)
+    if prefix:
+        return f">{COMMAND_NAMES.get(lang_code, COMMAND_NAMES['English'])}{ui_string[prefix.end():]}"
         
     res = ui_string
     target_map = COMMAND_MAP_JP if lang_code == "日本語" else COMMAND_MAP_EN
@@ -448,5 +451,3 @@ def translate_ui_string(ui_string: str, lang_code: str) -> str:
             if res.endswith(zh_cmd):
                 res = res[:-len(zh_cmd)] + target_cmd
     return res
-    
-    

@@ -4,9 +4,13 @@ import math
 from typing import Dict, Any, List
 import os
 from urllib.parse import unquote, quote
+from utils.image_paths import normalize_image_reference
+from background_click import COMMAND, background_command_prefix, parse_background_command
+
+_TIME_SUFFIX = re.compile(r",\s*T=((?:\d+m)?\d+s\d{1,3})(?=\s*(?:\||$))")
 
 class EditorParserMixin:
-    def _text_to_json(self, text: str) -> Dict:
+    def _text_to_json(self, text: str, *, strict: bool = False) -> Dict:
         try:
             from parser.command_lang import translate_script_line_to_canonical
             text = "\n".join([translate_script_line_to_canonical(line) for line in text.splitlines()])
@@ -38,6 +42,12 @@ class EditorParserMixin:
         while i < len(lines):
             line = lines[i].strip()
             line_number = i  # 記錄當前行號
+            if line.startswith(">") and (suffix := _TIME_SUFFIX.search(line)) and "m" in suffix[1]:
+                # Legacy command patterns accept seconds only, while the formatter emits minutes.
+                minutes, rest = suffix[1].split("m", 1)
+                seconds, milliseconds = rest.split("s", 1)
+                timestamp = f"{int(minutes) * 60 + int(seconds)}s{milliseconds}"
+                line = line[:suffix.start(1)] + timestamp + line[suffix.end(1):]
             
             # 處理備註（# 後有空格 或 #> 註解掉的指令）
             if line.startswith("# ") or line.startswith("#>"):
@@ -178,6 +188,18 @@ class EditorParserMixin:
                     continue
                 
                 try:
+                    if background_command_prefix(line):
+                        title, button, delay, timestamp = parse_background_command(line)
+                        if pending_label:
+                            events.append({"type": "label", "name": pending_label, "time": running_time,
+                                           "_line_number": line_number - 1})
+                            pending_label = None
+                        events.append({"type": "background_button", "window_title": title, "button": button,
+                                       "time": running_time, "_delay_after": delay, "_line_number": line_number})
+                        running_time += self._parse_time(f"T={timestamp}") + delay / 1000
+                        i += 1
+                        continue
+
                     
                     if any(keyword in line for keyword in ["執行腳本>"]):
                         time_str = line.split(",")[-1].strip() if "," in line and "T=" in line else "T=0s000"
@@ -353,6 +375,30 @@ class EditorParserMixin:
                             delay_ms = 50
                             
                         delay_s = delay_ms / 1000.0
+
+                        stick_match = re.fullmatch(r'手把>(LS|RS)\((-?\d+),(-?\d+)\)', action, re.IGNORECASE)
+                        if stick_match:
+                            x, y = int(stick_match.group(2)), int(stick_match.group(3))
+                            if not (-32768 <= x <= 32767 and -32768 <= y <= 32767):
+                                raise ValueError(f'無效的手把搖桿數值: {action}')
+                            events.append({'type': 'gamepad', 'name': stick_match.group(1).upper(), 'x': x, 'y': y,
+                                           'controller': 0, 'time': running_time, '_line_number': line_number})
+                            running_time += parsed_delay
+                            i += 1
+                            continue
+                        gamepad_match = re.fullmatch(r'(?:手把(按下|放開)>([A-Za-z0-9]+)|(按下|放開)(L2|R2)|手把>([A-Za-z0-9]+)\((\d{1,3})\))', action, re.IGNORECASE)
+                        if gamepad_match:
+                            from core.gamepad import BUTTONS, TRIGGERS
+                            verb = gamepad_match.group(1) or gamepad_match.group(3)
+                            name = (gamepad_match.group(2) or gamepad_match.group(4) or gamepad_match.group(5)).upper()
+                            value = int(gamepad_match.group(6)) if gamepad_match.group(6) else (255 if verb == '按下' else 0)
+                            if name not in BUTTONS and name not in TRIGGERS or value > 255:
+                                raise ValueError(f'無效的手把指令: {action}')
+                            events.append({'type': 'gamepad', 'name': name, 'value': value,
+                                           'controller': 0, 'time': running_time, '_line_number': line_number})
+                            running_time += parsed_delay
+                            i += 1
+                            continue
                         
                         coords = re.search(r'\((-?\d+),(-?\d+)\)', action)
                         
@@ -408,7 +454,7 @@ class EditorParserMixin:
                         
                         elif "按下" in action:
                             key = action.replace("按下", "").strip()
-                            if key in ["left", "right", "middle", "左鍵", "右鍵", "中鍵"]:
+                            if key in ["middle", "左鍵", "右鍵", "中鍵"]:
                                 button = "left" if key in ["left", "左鍵"] else "right" if key in ["right", "右鍵"] else "middle"
                                 events.append({"type": "mouse", "event": "down", "button": button, "x": None, "y": None, "time": running_time, "in_target": True, "relative_to_window": True, "_line_number": line_number, "_delay_after": delay_ms})
                             else:
@@ -421,7 +467,7 @@ class EditorParserMixin:
                         
                         elif "放開" in action:
                             key = action.replace("放開", "").strip()
-                            if key in ["left", "right", "middle", "左鍵", "右鍵", "中鍵"]:
+                            if key in ["middle", "左鍵", "右鍵", "中鍵"]:
                                 button = "left" if key in ["left", "左鍵"] else "right" if key in ["right", "右鍵"] else "middle"
                                 events.append({"type": "mouse", "event": "up", "button": button, "x": None, "y": None, "time": running_time, "in_target": True, "relative_to_window": True, "_line_number": line_number, "_delay_after": delay_ms})
                             else:
@@ -458,6 +504,8 @@ class EditorParserMixin:
                                 running_time += delay_s + parsed_delay
                 
                 except Exception as e:
+                    if strict:
+                        raise ValueError(f"第 {line_number + 1} 行：{line}\n{e}") from e
                     print(f"解析行失敗: {line}\n錯誤: {e}")
                     i += 1
                     continue
@@ -467,6 +515,19 @@ class EditorParserMixin:
         # 按行號排序（保持原始順序），而不是按時間排序
         # 這樣可以確保標籤 and 條件判斷的順序不會被打亂
         events.sort(key=lambda x: x.get("_line_number", 999999))
+
+        # The last command has no following event to carry its relative time.
+        last_action = next((event for event in reversed(events)
+                            if event["type"] not in {"comment", "separator", "label"}), None)
+        if last_action is not None and running_time > last_action["time"]:
+            suffix = _TIME_SUFFIX.search(lines[last_action["_line_number"]])
+            if suffix and self._parse_time(suffix[1]) > 0:
+                action_duration = last_action.get("duration", 0) if (
+                    last_action["type"] == "delay"
+                    or (last_action["type"] == "mouse" and last_action.get("event") == "move")
+                ) else 0
+                events.append({"type": "script_end", "time": running_time,
+                               "delay_after": max(0.0, running_time - last_action["time"] - action_duration)})
         
         # 移除臨時的行號標記（清理）
         for event in events:
@@ -478,6 +539,7 @@ class EditorParserMixin:
             "speed": "100",
             "repeat": "1",
             "repeat_time": "00:00:00",
+            "stop_condition": "repeat",
             "repeat_interval": "00:00:00",
             "random_interval": False,
             "script_hotkey": "",
@@ -485,10 +547,32 @@ class EditorParserMixin:
             "window_info": None
         }
         
+        self._normalize_image_references(events)
         return {
             "events": events,
             "settings": settings
         }
+
+    def _normalize_image_references(self, events: List[Dict[str, Any]]) -> None:
+        """Store image action commands by filename so gallery folders remain portable."""
+        for event in events:
+            image_name = event.get("image")
+            if (
+                event.get("type") in {"click_image", "move_to_image", "wait_image", "if_image_exists"}
+                and isinstance(image_name, str)
+                and not image_name.startswith("AI:")
+            ):
+                portable = normalize_image_reference(image_name)
+                if '/' not in image_name and '\\' not in image_name:
+                    event['image'] = portable
+                    continue
+                from utils.image_paths import ImageReferenceIndex, resolve_image_path
+                root = getattr(self, 'images_dir', '')
+                index = ImageReferenceIndex(root)
+                index.refresh()
+                matches = index.by_name.get(portable.casefold(), [])
+                if len(matches) == 1 and resolve_image_path(image_name, root):
+                    event['image'] = portable
 
 
     def _parse_line_to_data(self, line):
@@ -498,6 +582,15 @@ class EditorParserMixin:
             return {"category": "空白", "sub_action": "", "target": "", "delay": 0, "timestamp": "0s000"}
         if line.startswith("#"):
             return {"category": "註解", "sub_action": "", "target": line[1:].strip(), "delay": 0, "timestamp": ""}
+        if background_command_prefix(line):
+            try:
+                title, button, delay, timestamp = parse_background_command(line)
+            except ValueError:
+                return {"category": "滑鼠鍵盤", "sub_action": COMMAND, "target": line.partition(">(")[2],
+                        "delay": 0, "timestamp": "0s000"}
+            target = json.dumps([title, button], ensure_ascii=False)[1:-1]
+            return {"category": "滑鼠鍵盤", "sub_action": COMMAND, "target": target,
+                    "delay": delay, "timestamp": timestamp}
         
         # 移除 T=... 後置並解析
         timestamp = "0s000"
@@ -1960,7 +2053,10 @@ class EditorParserMixin:
 
     def _json_to_text(self, data: Dict) -> str:
         """將JSON事件轉換為文字指令 (v2.8 - 整合相對時間版本)"""
-        events = data.get("events", [])
+        source_events = data.get("events") or []
+        # An endpoint inside a merged script is already represented by the next action's timestamp.
+        events = [event.copy() for idx, event in enumerate(source_events)
+                  if event.get("type") != "script_end" or idx == len(source_events) - 1]
         lines = []
         
         if not events:
@@ -1973,8 +2069,9 @@ class EditorParserMixin:
             for j in range(start_idx + 1, len(events)):
                 if not events[j].get("_skip_next"):
                     # 避免同一個組合鍵的子按鍵互相計算時間導致 T=0
-                    if (events[j].get("type") == "keyboard" and 
-                        start_event.get("type") == "keyboard" and 
+                    if (events[j].get("type") == "keyboard" and
+                        start_event.get("_original_group") and events[j].get("_original_group") == "" and
+                        events[j].get("event") == start_event.get("event") and
                         events[j].get("time") == start_event.get("time")):
                         continue
                     return events[j].get("time", 0.0)
@@ -1984,7 +2081,8 @@ class EditorParserMixin:
         active_modifiers = set()
         
         for idx, event in enumerate(events):
-            if event.get("_skip_next"): continue
+            if event.get("_skip_next") or event.get("type") == "script_end":
+                continue
             
             try:
                 event_type = event.get("type")
@@ -2019,6 +2117,24 @@ class EditorParserMixin:
                 if event_type == "separator":
                     char = event.get("char", "=")
                     lines.append(f"{char * 30}\n")
+                    continue
+
+                if event_type == "gamepad":
+                    name = event.get('name', '').upper()
+                    if name in ('LS', 'RS'):
+                        lines.append(f">手把>{name}({int(event.get('x', 0))},{int(event.get('y', 0))}){time_suffix}\n")
+                        continue
+                    value = int(event.get('value', 0))
+                    action = f"手把{'按下' if value else '放開'}>{name}" if value in (0, 255) else f"手把>{name}({value})"
+                    lines.append(f">{action}{time_suffix}\n")
+                    continue
+
+                if event_type == "background_button":
+                    target = json.dumps([event["window_title"], event["button"]], ensure_ascii=False)[1:-1]
+                    delay = int(event.get("_delay_after", 0))
+                    delay_suffix = f", 延遲{delay}ms" if delay else ""
+                    timestamp = self._format_time(max(0, rel_delay - delay / 1000))
+                    lines.append(f">{COMMAND}>({target}){delay_suffix}, T={timestamp}\n")
                     continue
 
                 if event_type == "keyboard":
@@ -2062,7 +2178,10 @@ class EditorParserMixin:
                             for j in range(idx + 1, len(events)):
                                 e = events[j]
                                 if e.get("type") == "keyboard":
-                                    k_name = e.get("name", "").replace("_l", "").replace("_r", "")
+                                    if (auto_pair and orig_group and e.get("_auto_pair")
+                                            and e.get("_original_group") == "" and e.get("time") == event_time):
+                                        continue
+                                    k_name = (e.get("_original_group") or e.get("name", "")).replace("_l", "").replace("_r", "")
                                     if e.get("event") == "down":
                                         if is_modifier and k_name not in ["ctrl", "shift", "alt", "win"]:
                                             is_pure_modifier_combo = True
@@ -2118,7 +2237,7 @@ class EditorParserMixin:
                                 else:
                                     key_click_rel_delay = 0.0
                                     
-                                if key_duration_ms > 200:
+                                if key_duration_ms > 200 or (auto_pair and key_duration_ms != 50):
                                     delay_part = f", 延遲{key_duration_ms}ms"
                                 else:
                                     delay_part = ""
@@ -2451,7 +2570,7 @@ class EditorParserMixin:
             stripped = line.strip()
             
             # 保留註解與空行
-            if not stripped or stripped.startswith('#'):
+            if not stripped or stripped.startswith('#') or background_command_prefix(stripped):
                 expanded_lines.append(line)
                 continue
 
@@ -2657,4 +2776,3 @@ class EditorParserMixin:
         
         return None
     
-

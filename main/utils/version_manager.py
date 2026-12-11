@@ -20,9 +20,25 @@ import shutil
 import subprocess
 import threading
 import time
+from pathlib import Path
 from typing import Optional, Dict, Callable
 from packaging import version as pkg_version
 
+
+
+def report_updated_app_ready(ready_path: str, app_version: str, log: Callable) -> None:
+    """Confirm that the newly installed Windows EXE started its main event loop."""
+    if not getattr(sys, "frozen", False):
+        return
+    expected = Path(sys.executable).parent / ".mimic-update" / "app.ready"
+    if Path(ready_path) != expected or not expected.parent.is_dir():
+        return
+    try:
+        pending = expected.with_suffix(".pending")
+        pending.write_text(app_version, encoding="ascii")
+        pending.replace(expected)
+    except OSError as exc:
+        log(f"無法回報更新啟動結果：{exc}")
 
 class VersionManager:
     """版本管理器"""
@@ -89,7 +105,7 @@ class VersionManager:
                 # 尋找下載連結（找 .zip 檔案）
                 download_asset = None
                 for asset in data.get('assets', []):
-                    if asset['name'].endswith('.zip'):
+                    if asset["name"] == "ChroLens_Mimic.zip" and asset.get("state") == "uploaded":
                         download_asset = asset
                         break
                 
@@ -304,45 +320,60 @@ class VersionManager:
             self.log(f"解壓縮失敗: {e}")
             return None
     
-    def apply_update(self, extract_dir: str, restart_after: bool = True) -> bool:
-        """Prepare a complete frozen runtime before requesting application exit."""
-        stage = None
+    def apply_update(self, extract_dir: str, restart_after: bool = True,
+                     expected_version: str = "", download_path: Optional[str] = None) -> bool:
+        """Stage the runtime and wait for the installer to accept the handoff."""
+        if restart_after and not re.fullmatch(r"[0-9]+(?:\.[0-9]+){2}", expected_version):
+            self.log("缺少有效的更新版本，已停止安裝")
+            return False
+        stage = Path(self.app_dir) / ".mimic-update"
         try:
             source = self._find_update_source(extract_dir)
             if not source:
                 self.log("更新套件缺少主程式或必要的執行依賴")
                 return False
-
-            stage = os.path.join(self.app_dir, ".mimic-update")
-            os.mkdir(stage)
+            stage.mkdir()
         except OSError as exc:
             self.log(f"無法建立更新暫存目錄：{exc}")
             return False
 
+        worker = None
         try:
-            exe_name = "ChroLens_Mimic.exe"
-            shutil.copy2(os.path.join(source, exe_name), stage)
-            shutil.copytree(os.path.join(source, "_internal"), os.path.join(stage, "_internal"))
+            shutil.copy2(Path(source) / "ChroLens_Mimic.exe", stage)
+            shutil.copytree(Path(source) / "_internal", stage / "_internal")
             if not self._is_valid_update_source(stage):
                 raise ValueError("更新暫存檔缺少必要執行依賴")
 
-            script_path = os.path.join(stage, "install.ps1")
-            with open(script_path, "w", encoding="utf-8-sig") as script:
-                script.write(self._UPDATE_INSTALL_SCRIPT)
+            if download_path:
+                download_dir = Path(download_path).parent
+                if not download_dir.name.startswith("chrolens_update_") or Path(extract_dir).parent != download_dir:
+                    raise ValueError("更新下載目錄與解壓縮位置不符")
+                shutil.rmtree(download_dir, ignore_errors=True)
+
+            script_path = stage / "install.ps1"
+            script_path.write_text(self._UPDATE_INSTALL_SCRIPT, encoding="utf-8-sig")
             powershell = os.path.join(
                 os.environ.get("SystemRoot", r"C:\Windows"),
                 "System32", "WindowsPowerShell", "v1.0", "powershell.exe",
             )
-            subprocess.Popen(
-                [powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                 "-File", script_path, "-Target", self.app_dir, "-AppPid", str(os.getpid()),
-                 "-RestartApp", str(int(restart_after))],
-                cwd=self.app_dir,
-                creationflags=subprocess.CREATE_NO_WINDOW,
-            )
-            self.log("更新檔已備妥，待本次執行結束後安裝")
-            return True
+            command = [powershell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                       "-File", str(script_path), "-Target", self.app_dir, "-AppPid", str(os.getpid()),
+                       "-RestartApp", str(int(restart_after))]
+            if restart_after:
+                command.extend(["-ExpectedVersion", expected_version])
+            worker = subprocess.Popen(command, cwd=self.app_dir, creationflags=subprocess.CREATE_NO_WINDOW)
+            worker_ready = stage / "worker.ready"
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline and worker.poll() is None:
+                if worker_ready.is_file():
+                    self.log("安裝程式已接手，待本次執行結束後安裝")
+                    return True
+                time.sleep(0.1)
+            raise RuntimeError("安裝程式沒有回應，請查看 update_log.txt")
         except Exception as exc:
+            if worker is not None and worker.poll() is None:
+                worker.terminate()
+                worker.wait()
             self.log(f"準備更新失敗：{exc}")
             shutil.rmtree(stage, ignore_errors=True)
             return False
@@ -351,62 +382,112 @@ class VersionManager:
 param(
     [Parameter(Mandatory=$true)][string]$Target,
     [Parameter(Mandatory=$true)][int]$AppPid,
-    [int]$RestartApp = 1
+    [int]$RestartApp = 1,
+    [string]$ExpectedVersion
 )
 $ErrorActionPreference = 'Stop'
 $log = Join-Path $Target 'update_log.txt'
 $stage = $PSScriptRoot
 $backup = Join-Path $stage 'backup'
-$names = @('ChroLens_Mimic.exe', '_internal')
+$exe = Join-Path $Target 'ChroLens_Mimic.exe'
+$names = @('_internal', 'ChroLens_Mimic.exe')
 $saved = @()
 $installed = @()
 $keepBackup = $false
 $appClosed = $false
-$canRestart = $true
-try {
-    $process = Get-Process -Id $AppPid -ErrorAction SilentlyContinue
-    if ($process -and !$process.WaitForExit(45000)) {
-        throw 'Mimic did not exit within 45 seconds.'
+$newApp = $null
+
+function Write-UpdateLog([string]$Message) {
+    Add-Content -LiteralPath $log -Value "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] $Message" -ErrorAction SilentlyContinue
+}
+
+function Move-RuntimeItem([string]$Source, [string]$Destination) {
+    for ($attempt = 0; $attempt -lt 8; $attempt++) {
+        try {
+            Move-Item -LiteralPath $Source -Destination $Destination -ErrorAction Stop
+            return
+        } catch {
+            if ($attempt -eq 7) { throw }
+            Start-Sleep -Milliseconds 250
+        }
     }
+}
+
+if ([IO.Path]::GetFullPath($stage) -ne [IO.Path]::GetFullPath((Join-Path $Target '.mimic-update'))) {
+    throw 'Unexpected update staging directory.'
+}
+try {
+    $process = Get-Process -Id $AppPid
+    if ($process.Path -ne $exe) { throw 'The waiting process does not match the installed EXE.' }
+    [IO.File]::WriteAllText((Join-Path $stage 'worker.ready'), 'waiting')
+    if (!$process.WaitForExit(45000)) { throw 'Mimic did not exit within 45 seconds.' }
     $appClosed = $true
+
     New-Item -ItemType Directory -Path $backup | Out-Null
     foreach ($name in $names) {
         $live = Join-Path $Target $name
         if (Test-Path -LiteralPath $live) {
-            Move-Item -LiteralPath $live -Destination (Join-Path $backup $name)
+            Move-RuntimeItem $live (Join-Path $backup $name)
             $saved += $name
         }
     }
     foreach ($name in $names) {
-        Move-Item -LiteralPath (Join-Path $stage $name) -Destination (Join-Path $Target $name)
+        Move-RuntimeItem (Join-Path $stage $name) (Join-Path $Target $name)
         $installed += $name
     }
-    Add-Content -LiteralPath $log -Value 'Update completed.'
-} catch {
-    $updateError = $_
-    try {
-        foreach ($name in $installed) {
-            Move-Item -LiteralPath (Join-Path $Target $name) -Destination (Join-Path $stage $name)
+
+    if ($RestartApp) {
+        $ready = Join-Path $stage 'app.ready'
+        $env:PYINSTALLER_RESET_ENVIRONMENT = '1'
+        $env:MIMIC_UPDATE_READY_PATH = $ready
+        try {
+            $newApp = Start-Process -FilePath $exe -WorkingDirectory $Target -PassThru
+        } finally {
+            Remove-Item Env:\MIMIC_UPDATE_READY_PATH -ErrorAction SilentlyContinue
         }
-        foreach ($name in $saved) {
-            Move-Item -LiteralPath (Join-Path $backup $name) -Destination (Join-Path $Target $name)
+
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        while (!(Test-Path -LiteralPath $ready) -and $timer.Elapsed.TotalSeconds -lt 90 -and !$newApp.HasExited) {
+            Start-Sleep -Milliseconds 200
         }
-    } catch {
-        $keepBackup = $true
-        $canRestart = $false
-        Add-Content -LiteralPath $log -Value "Rollback failed. Backup: $backup. $_" -ErrorAction SilentlyContinue
+        if ($newApp.HasExited -or !(Test-Path -LiteralPath $ready) -or
+            (Get-Content -LiteralPath $ready -Raw).Trim() -ne $ExpectedVersion) {
+            throw "The installed application did not confirm startup as version $ExpectedVersion."
+        }
     }
-    Add-Content -LiteralPath $log -Value "Update failed: $updateError" -ErrorAction SilentlyContinue
+    Write-UpdateLog "Update completed. Version: $ExpectedVersion"
+} catch {
+    Write-UpdateLog "Update failed: $_"
+    if ($appClosed) {
+        try {
+            if ($newApp -and !$newApp.HasExited) {
+                $newApp.Kill()
+                if (!$newApp.WaitForExit(5000)) { throw 'The failed launch could not be closed.' }
+            }
+            foreach ($name in $installed) {
+                Move-RuntimeItem (Join-Path $Target $name) (Join-Path $stage $name)
+            }
+            foreach ($name in $saved) {
+                Move-RuntimeItem (Join-Path $backup $name) (Join-Path $Target $name)
+            }
+            Write-UpdateLog 'Previous version restored.'
+        } catch {
+            $keepBackup = $true
+            Write-UpdateLog "Rollback failed. Backup: $backup. $_"
+        }
+        if (!$keepBackup -and $RestartApp -and (Test-Path -LiteralPath $exe)) {
+            $env:PYINSTALLER_RESET_ENVIRONMENT = '1'
+            try {
+                Start-Process -FilePath $exe -WorkingDirectory $Target
+            } catch {
+                Write-UpdateLog "Could not reopen the previous version: $_"
+            }
+        }
+    }
+    exit 1
 } finally {
     if (!$keepBackup) {
-        $expected = [IO.Path]::GetFullPath((Join-Path $Target '.mimic-update'))
-        if ([IO.Path]::GetFullPath($stage) -eq $expected) {
-            Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
-        }
-    }
-    if ($appClosed -and $canRestart -and $RestartApp) {
-        $exe = Join-Path $Target 'ChroLens_Mimic.exe'
-        Start-Process -FilePath $exe -WorkingDirectory $Target
+        Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 """

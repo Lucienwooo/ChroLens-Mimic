@@ -9,7 +9,7 @@
 # 該檔案包含所有開發規範、流程說明、版本管理規則和重要備註
 # ═══════════════════════════════════════════════════════════════════════════
 
-VERSION = "2.9.2"
+VERSION = "2.9.3"
 
 import ttkbootstrap as tb
 from ttkbootstrap.constants import *
@@ -2627,11 +2627,7 @@ class RecorderApp(tb.Window):
                     self._version_dialog.lift()
                     return
                     
-                def on_update_complete():
-                    self.log("更新完成，準備重啟...")
-                    self.on_closing(force=True)
-                    
-                self._version_dialog = VersionInfoDialog(self, vm, VERSION, on_update_complete)
+                self._version_dialog = VersionInfoDialog(self, vm, VERSION, self._close_for_update)
         elif hasattr(self, '_update_check_result'):
             self.after(500, self._poll_update_check)
 
@@ -3181,6 +3177,10 @@ class RecorderApp(tb.Window):
         except Exception as e:
             print(f"顯示 about 視窗失敗: {e}")
     
+    def _close_for_update(self):
+        self.log("更新檔已備妥，正在關閉程式以安裝...")
+        self.force_quit()
+
     def show_version_info(self):
         """顯示版本資訊對話視窗"""
         try:
@@ -3190,13 +3190,7 @@ class RecorderApp(tb.Window):
             # 創建版本管理器
             vm = VersionManager(VERSION, logger=self.log)
             
-            # 顯示版本資訊對話視窗
-            def on_update_complete():
-                """更新完成後關閉主程式"""
-                self.log("準備關閉程式以進行更新...")
-                self.after(1000, self.force_quit)
-            
-            VersionInfoDialog(self, vm, VERSION, on_update_complete)
+            self._version_dialog = VersionInfoDialog(self, vm, VERSION, self._close_for_update)
             
         except Exception as e:
             self.log(f"顯示版本資訊失敗: {e}")
@@ -9109,5 +9103,9 @@ if __name__ == "__main__":
     multiprocessing.freeze_support()
     
     # 正常啟動主程式
+    update_ready_path = os.environ.pop("MIMIC_UPDATE_READY_PATH", "")
     app = RecorderApp()
+    if update_ready_path:
+        from utils.version_manager import report_updated_app_ready
+        app.after_idle(report_updated_app_ready, update_ready_path, VERSION, app.log)
     app.mainloop()

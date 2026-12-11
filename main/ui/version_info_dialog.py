@@ -14,6 +14,7 @@ from tkinter import messagebox, scrolledtext
 import threading
 import os
 import sys
+import shutil
 import time
 from ui.window_layout import allow_toolbar_wrap, fit_window_to_work_area
 
@@ -291,6 +292,8 @@ class VersionInfoDialog(tb.Toplevel):
     
     def _perform_update(self):
         """執行更新流程"""
+        zip_path = None
+        success = False
         try:
             # 1. 下載更新 (0-40%)
             self.after(0, lambda: self.progress_label.config(text=self._ui("階段 1/3: 下載更新檔案")))
@@ -356,29 +359,28 @@ class VersionInfoDialog(tb.Toplevel):
             self.after(0, lambda: self.progress_detail_label.config(text=self._ui("正在準備更新檔案...")))
             self.after(0, lambda: self.progress_bar.config(value=80))
             
-            success = self.version_manager.apply_update(extract_dir, restart_after=True)
-            
-            if success:
-                self.after(0, lambda: self.progress_bar.config(value=100))
-                self.after(0, lambda: self.progress_detail_label.config(text=self._ui("更新完成!")))
-                self.after(0, self._show_success)
-            else:
-                raise Exception("應用更新失敗")
-                
+            success = self.version_manager.apply_update(
+                extract_dir, restart_after=True, expected_version=self.update_info["version"],
+                download_path=zip_path,
+            )
+            if not success:
+                raise RuntimeError("應用更新失敗")
+
         except Exception as e:
             self.after(0, lambda err=str(e): self._show_error(err))
-    
-    def _show_success(self):
-        """顯示更新成功"""
-        # 確保進度條顯示 100%
+        finally:
+            if zip_path and not success:
+                shutil.rmtree(os.path.dirname(zip_path), ignore_errors=True)
+
+        if success:
+            self.after(0, self._finish_preparing_update)
+
+    def _finish_preparing_update(self):
+        """更新交接已完成，安裝將在舊程式退出後開始。"""
         self.progress_bar.config(value=100)
-        self.progress_label.config(text="✓ " + self._ui("更新完成!"))
         self.progress_detail_label.config(text=self._ui("所有檔案已準備就緒，正在重啟..."))
-        
-        # 由於_start_update中已經確認過會自動重啟，這裡直接執行重啟回調即可
         if self.on_update_callback:
-            self.on_update_callback()
-            
+            self.parent.after_idle(self.on_update_callback)
         self.destroy()
     
     def _show_error(self, error_msg: str):
